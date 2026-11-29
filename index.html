@@ -1440,7 +1440,7 @@ input[type=checkbox] { accent-color: #34d399; }
     </div>
     <div class="card">
       <div class="card-title">🗑 データをすべて削除</div>
-      <p style="font-size:12px;color:var(--text-muted);margin-bottom:16px">すべてのデータを削除します。この操作は元に戻せません。</p>
+      <p style="font-size:12px;color:var(--text-muted);margin-bottom:16px">口座・カード・ローン・収支の記録など、すべてのデータを削除してまっさらにします。この操作は元に戻せません（実行前にバックアップを保存できます）。</p>
       <button class="csv-btn" onclick="resetData()" style="border-color:var(--red);color:var(--red);background:rgba(244,63,94,0.1)">💀 きえてしまえ！</button>
     </div>
   </div>
@@ -5939,14 +5939,27 @@ function restoreBackup() {
 }
 
 function resetData() {
-  if (!confirm('全データを削除しますか？この操作は元に戻せません。')) return;
+  if (!confirm('口座・カード・ローン・収支の記録など、すべてのデータを削除します。この操作は元に戻せません。\n\n先にバックアップ（ファイル）を保存しますか？\n［OK］保存してから次へ　／　［キャンセル］保存せずに次へ')) {
+    // 保存しない
+  } else {
+    try { downloadBackup(); } catch (e) {}
+  }
+  if (!confirm('本当にすべて削除しますか？（口座・カード・ローン・収支・ファクタリング・目標などが全部まっさらになります）')) return;
+  const cloud = !!localStorage.getItem('cf-sync-docid');
   state = {
     personal: { month: now.getMonth(), year: now.getFullYear(), entries: {} },
     business: { month: now.getMonth(), year: now.getFullYear(), entries: {} }
   };
   saveState();
+  // 口座・カード・ローンも含めて、家計のデータを全部空に戻す（画面の見た目の設定は残す）
+  localStorage.setItem('cf-balance-v1', JSON.stringify({ accounts: [], cards: [], loans: [] }));
+  ['cf-budget-v1', 'cf-level-v1', 'cf-unpaid-v1', 'cf-templates-v1', 'cf-goals-v1', 'cf-allocation-v1', 'cf-rewards-v1',
+   'cf-factoring-v1', 'cf-factoring-companies-v1', 'cf-factoring-cases-v1', 'cf-savings-goal-v1', 'cf-due-paid-v1', 'cf-reward-presets-v1']
+    .forEach(k => localStorage.removeItem(k));
   renderAll();
-  alert('データを削除しました');
+  if (typeof renderBalance === 'function') renderBalance();
+  if (typeof renderFactoringManagement === 'function') renderFactoringManagement();
+  alert('データをすべて削除しました' + (cloud ? '\n※クラウド同期をオンにしている場合は、他の端末にも反映されることがあります' : ''));
 }
 
 function renderAll() {
