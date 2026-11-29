@@ -476,6 +476,7 @@ select option { background: rgba(255,255,255,0.04); }
 .progress-bar.over { background: var(--red); box-shadow: 0 0 6px rgba(244,63,94,0.5); }
 
 /* Entry list */
+.list-sub { font-size: 12px; color: var(--text-muted); margin: 10px 0 6px; }
 .entry-list { display: flex; flex-direction: column; gap: 3px; max-height: 280px; overflow-y: auto; }
 .entry-list:empty::after {
   content: '記録がありません'; display: block;
@@ -917,6 +918,9 @@ input[type=checkbox] { accent-color: #34d399; }
     <div class="sub-section active" data-view="records">
     <div class="card">
       <div class="card-title">今月の記録</div>
+      <div class="list-sub" id="personal-recent-title" style="display:none">🕘 最近の追加（直近5件・登録した順）</div>
+      <div class="entry-list" id="personal-recent" style="max-height:none"></div>
+      <div class="list-sub" id="personal-entries-title" style="display:none">📅 履歴（日付の新しい順）</div>
       <div class="entry-list" id="personal-entries"></div>
     </div>
     </div>
@@ -1000,6 +1004,9 @@ input[type=checkbox] { accent-color: #34d399; }
     <div class="sub-section active" data-view="records">
     <div class="card">
       <div class="card-title">今月の記録</div>
+      <div class="list-sub" id="business-recent-title" style="display:none">🕘 最近の追加（直近5件・登録した順）</div>
+      <div class="entry-list" id="business-recent" style="max-height:none"></div>
+      <div class="list-sub" id="business-entries-title" style="display:none">📅 履歴（日付の新しい順）</div>
       <div class="entry-list" id="business-entries"></div>
       <div style="display:flex; justify-content:flex-end; margin-top:12px;">
         <button class="csv-btn" onclick="downloadFreeeCSV()">⬇ freee用CSVをダウンロード</button>
@@ -2364,6 +2371,12 @@ function dismissReminder() {
   localStorage.setItem('cf-reminder-dismissed', getTodayKey());
 }
 
+// 今日の日付の記録が入ったら、「今日の記録がまだです」を自動で消す
+function refreshReminder() {
+  const el = document.getElementById('reminder-banner');
+  if (el && el.style.display !== 'none' && hasEntryToday()) el.style.display = 'none';
+}
+
 function initReminder() {
   const dismissed = localStorage.getItem('cf-reminder-dismissed');
   const today = getTodayKey();
@@ -3276,16 +3289,28 @@ function renderEntries(mode) {
   const { month, year } = state[mode];
   const entries = getEntries(mode, year, month);
   const el = document.getElementById(`${mode}-entries`);
-  if (!entries.length) { el.innerHTML = ''; return; }
-  el.innerHTML = entries.map(e => `
+  const recentEl = document.getElementById(`${mode}-recent`);
+  const row = e => `
     <div class="entry">
       ${e.date ? `<span style="font-size:11px;color:var(--text-hint);font-family:var(--mono);white-space:nowrap">${e.date.slice(5).replace('-','/')}</span>` : ''}
       <span class="entry-cat ${e.type==='income'?'cat-inc':'cat-exp'}">${e.cat}</span>
       <span class="entry-name">${e.name}${e.status ? `<span class="entry-status ${e.status==='入金済'?'status-done':e.status==='請求済'?'status-billed':'status-pending'}">${e.status}</span>` : ''}${e.paid === false ? `<span class="entry-status status-pending">未払い</span>` : ''}${e.accountName ? `<span class="acc-badge">🏦${e.accountName}</span>` : ''}${e.cardName ? `<span class="acc-badge" style="border-color:var(--gold);color:var(--gold)">💳${e.cardName}</span>` : ''}</span>
       <span class="entry-amount ${e.type==='income'?'inc':'exp'}">${e.type==='income'?'+':'-'}${fmt(e.amount)}</span>
       <button class="del-btn" onclick="openCtxMenu(event,'${mode}',${e.id})" title="メニュー">︙</button>
-    </div>
-  `).join('');
+    </div>`;
+  const show = (id, on) => { const t = document.getElementById(id); if (t) t.style.display = on ? '' : 'none'; };
+  show(`${mode}-recent-title`, entries.length > 0);
+  show(`${mode}-entries-title`, entries.length > 0);
+  if (!entries.length) { el.innerHTML = ''; if (recentEl) recentEl.innerHTML = ''; return; }
+  // 最近の追加：登録した順（新しいものが配列の先頭）の直近5件
+  if (recentEl) recentEl.innerHTML = entries.slice(0, 5).map(row).join('');
+  // 履歴：日付の新しい順。日付がないものは最後。同じ日なら登録が新しい順
+  const sorted = entries.map((e, i) => ({ e, i })).sort((a, b) => {
+    const da = a.e.date || '', db = b.e.date || '';
+    if (da !== db) return !da ? 1 : !db ? -1 : (da < db ? 1 : -1);
+    return a.i - b.i;
+  }).map(x => x.e);
+  el.innerHTML = sorted.map(row).join('');
 }
 
 function getMonthRange(baseYear, baseMonth, count) {
@@ -5963,6 +5988,7 @@ function resetData() {
 }
 
 function renderAll() {
+  refreshReminder();
   renderMetrics('personal');
   renderEntries('personal');
   renderTemplates('personal');
