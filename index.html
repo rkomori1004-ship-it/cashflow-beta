@@ -7805,13 +7805,14 @@ function addFactoringCase() {
   renderFactorySummary();
 }
 
-function updateFactoringCaseStatus(id, newStatus) {
+function updateFactoringCaseStatus(id, newStatus, recvDate) {
   const cases = loadFactoringCases();
   const c = cases.find(x => x.id === id);
   if (!c) return;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getTodayKey();
 
   if (newStatus === 'received') {
+    const recvDay = /^\d{4}-\d{2}-\d{2}$/.test(recvDate || '') ? recvDate : today; // 入金した日（指定がなければ今日）
     const accrual = c.accountId ? '' : '\n（入金先口座未指定のため残高は手動調整してください）';
     if (!confirm(`入金済にします。\n実入金額 ¥${c.receiveAmount.toLocaleString('ja-JP')} を口座残高に加算し、売上に自動追加します。${accrual}\nよろしいですか？`)) return;
 
@@ -7822,27 +7823,26 @@ function updateFactoringCaseStatus(id, newStatus) {
       if (acc) { acc.balance += c.receiveAmount; saveBalance(b); }
     }
 
-    // business income に自動追加（今月の仕事タブ）
-    const now = new Date();
-    const y = now.getFullYear();
-    const m = now.getMonth(); // 0-indexed
+    // business income に自動追加（入金した日の月の仕事タブ）
+    const y = parseInt(recvDay.slice(0, 4));
+    const m = parseInt(recvDay.slice(5, 7)) - 1; // 0-indexed
     const bizEntries = getEntries('business', y, m);
     bizEntries.unshift({
       id: Date.now(),
-      date: today,
+      date: recvDay,
       name: `ファクタリング入金（${c.companyName}）`,
       amount: c.receiveAmount,
       type: 'income',
       cat: 'その他売上',
       status: '入金済',
-      dueDate: today,
+      dueDate: recvDay,
       balanceApplied: !!c.accountId,
       factoringCaseId: id
     });
     setEntries('business', y, m, bizEntries);
 
     c.status = 'received';
-    c.actualReceiveDate = today;
+    c.actualReceiveDate = recvDay;
   } else if (newStatus === 'repaid') {
     if (!confirm('返済済にします。よろしいですか？')) return;
     c.status = 'repaid';
@@ -7850,6 +7850,32 @@ function updateFactoringCaseStatus(id, newStatus) {
   }
 
   saveFactoringCases(cases);
+  renderFactoringManagement();
+  renderFactorySummary();
+  renderAll();
+}
+
+// 入金済にした案件の「入金した日」をあとから直す（売上の日付も一緒に直す）
+function editFactoringReceiveDate(id, newDate) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(newDate || '')) { renderFactoringManagement(); return; }
+  const cases = loadFactoringCases();
+  const c = cases.find(x => x.id === id);
+  if (!c || c.status === 'waiting') return;
+  c.actualReceiveDate = newDate;
+  saveFactoringCases(cases);
+  // 自動で入れた売上（factoringCaseId つき）を探して、日付と入っている月を直す
+  const buckets = state.business.entries || {};
+  let found = null, fromKey = null;
+  Object.keys(buckets).forEach(k => (buckets[k] || []).forEach(e => { if (!found && e.factoringCaseId === id) { found = e; fromKey = k; } }));
+  if (found) {
+    found.date = newDate; found.dueDate = newDate;
+    const toKey = mkey(parseInt(newDate.slice(0, 4)), parseInt(newDate.slice(5, 7)) - 1);
+    if (toKey !== fromKey) {
+      buckets[fromKey] = buckets[fromKey].filter(e => e !== found);
+      (buckets[toKey] = buckets[toKey] || []).unshift(found);
+    }
+    saveState();
+  }
   renderFactoringManagement();
   renderFactorySummary();
   renderAll();
@@ -7908,7 +7934,7 @@ function renderFactoringManagement() {
 
   const companies = loadFactoringCompanies();
   const cases = loadFactoringCases();
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getTodayKey();
 
   // Company list
   let html = '';
@@ -7962,7 +7988,8 @@ function renderFactoringManagement() {
         <div id="fc-repay-edit-${c.id}"></div>
         ${c.memo ? `<div style="font-size:11px;color:var(--text-hint);margin-top:4px">${c.memo}</div>` : ''}
         <div style="margin-top:8px">
-          ${c.status === 'waiting' ? `<button class="add-btn green" style="font-size:11px;padding:4px 10px;width:auto;height:auto" onclick="updateFactoringCaseStatus('${c.id}','received')">入金済にする</button>` : ''}
+          ${c.status === 'waiting' ? `<span style="font-size:11px;color:var(--text-muted)">入金した日 <input type="date" id="fc-recv-date-${c.id}" value="${today}" style="font-size:12px;width:auto;padding:3px 6px"></span> <button class="add-btn green" style="font-size:11px;padding:4px 10px;width:auto;height:auto" onclick="updateFactoringCaseStatus('${c.id}','received',document.getElementById('fc-recv-date-${c.id}').value)">入金済にする</button>` : ''}
+          ${c.status === 'received' ? `<span style="font-size:11px;color:var(--text-muted)">入金した日 <input type="date" value="${c.actualReceiveDate || ''}" onchange="editFactoringReceiveDate('${c.id}',this.value)" style="font-size:12px;width:auto;padding:3px 6px"></span>` : ''}
           ${c.status === 'received' ? `<button class="add-btn" style="font-size:11px;padding:4px 10px;width:auto;height:auto;border-color:var(--mp);color:var(--mp)" onclick="updateFactoringCaseStatus('${c.id}','repaid')">返済済にする</button>` : ''}
           <button class="add-btn" style="font-size:11px;padding:4px 10px;width:auto;height:auto;background:var(--win);border-color:var(--gold);color:var(--gold)" onclick="editFactoringRepay('${c.id}')">✏ 返済日・返済額</button>
         </div>
