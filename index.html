@@ -572,7 +572,7 @@ select option { background: rgba(255,255,255,0.04); }
 .add-btn.io-submit { width: auto; padding: 0 14px; font-family: var(--sans); font-size: 13px; white-space: nowrap; }
 
 /* サブタブ（残高・負債） */
-.sub-tabs { display: grid; grid-template-columns: 1fr 1fr; margin-bottom: 12px; border: 1px solid var(--border-bright); background: rgba(255,255,255,0.04); }
+.sub-tabs { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; margin-bottom: 12px; border: 1px solid var(--border-bright); background: rgba(255,255,255,0.04); }
 .sub-tab {
   font-family: var(--sans); font-size: 13px; padding: 10px 6px;
   cursor: pointer; border: none; background: transparent; color: var(--text-muted);
@@ -1108,6 +1108,7 @@ input[type=checkbox] { accent-color: #34d399; }
 
     <div class="sub-tabs">
       <button class="sub-tab active" data-sub="month" onclick="setBalanceSub('month')">📆 今月</button>
+      <button class="sub-tab" data-sub="unpaid" onclick="setBalanceSub('unpaid')">⚠ 未払い</button>
       <button class="sub-tab" data-sub="assets" onclick="setBalanceSub('assets')">🏦 口座・借金</button>
     </div>
 
@@ -1125,6 +1126,11 @@ input[type=checkbox] { accent-color: #34d399; }
       </details>
     </div>
 
+
+    </div>
+
+    <!-- ===== 未払い ===== -->
+    <div class="sub-section" data-sub="unpaid">
     <!-- 未払い一覧 -->
     <div class="card" style="border-color:var(--red)">
       <div class="card-head">
@@ -1132,9 +1138,10 @@ input[type=checkbox] { accent-color: #34d399; }
         <button class="add-toggle" style="color:var(--red);border-color:var(--red)" onclick="toggleAddPanel('unpaid-add-panel')">＋ 追加</button>
       </div>
       <div class="add-panel" id="unpaid-add-panel">
-      <div style="font-size:11px;color:var(--text-hint);margin-bottom:12px">クレカ・ローン・公共料金など、まだ払っていないものを手動で登録できます（過去の月分もOK）</div>
+      <div style="font-size:11px;color:var(--text-hint);margin-bottom:12px">クレカ・ローン・公共料金など、まだ払っていないものを手動で登録できます（過去の月分もOK）。支払期日が今月のものは「📆 今月」の支払い予定にも出ます</div>
         <div class="form-grid unpaid-grid">
           <div class="field"><label>対象月</label><input id="unpaid-month" type="month"></div>
+          <div class="field"><label>支払期日（わかれば）</label><input id="unpaid-due" type="date"></div>
           <div class="field"><label>内容</label><input id="unpaid-name" placeholder="5月分カード代など"></div>
           <div class="field"><label>金額（円）</label><input id="unpaid-amount" type="number" placeholder="50000"></div>
           <div class="field"><label>種類</label>
@@ -1154,7 +1161,6 @@ input[type=checkbox] { accent-color: #34d399; }
       <div class="entry-list" id="unpaid-list"></div>
       <div id="unpaid-total" style="text-align:right;margin-top:10px;font-family:var(--mono);font-size:13px;color:var(--red)"></div>
     </div>
-
     </div>
 
     <!-- ===== 口座・借金 ===== -->
@@ -2106,7 +2112,9 @@ function addUnpaid() {
   const accEl = document.getElementById('unpaid-account');
   const name = nameEl.value.trim();
   const amount = parseFloat(amountEl.value);
-  const month = monthEl.value; // "YYYY-MM" 形式 or 空
+  const dueEl = document.getElementById('unpaid-due');
+  const dueDate = dueEl ? dueEl.value : '';
+  const month = monthEl.value || (dueDate ? dueDate.slice(0, 7) : ''); // "YYYY-MM" 形式 or 空
   if (!name || isNaN(amount) || amount <= 0) {
     nameEl.style.borderColor = (!name ? 'var(--red)' : '');
     amountEl.style.borderColor = (isNaN(amount)||amount<=0 ? 'var(--red)' : '');
@@ -2114,6 +2122,7 @@ function addUnpaid() {
     return;
   }
   const item = { id: Date.now(), name, amount, month: month || getTodayKey().slice(0,7), cat: catEl.value };
+  if (dueDate) item.dueDate = dueDate;
   // カード/ローンへの紐付け
   if ((catEl.value === 'クレジットカード' || catEl.value === 'ローン・借金') && linkEl.value) {
     const b = loadBalance();
@@ -2134,7 +2143,7 @@ function addUnpaid() {
   const list = loadUnpaid();
   list.push(item);
   saveUnpaid(list);
-  monthEl.value = ''; nameEl.value = ''; amountEl.value = '';
+  monthEl.value = ''; nameEl.value = ''; amountEl.value = ''; if (dueEl) dueEl.value = '';
   renderUnpaidList();
 }
 
@@ -2263,7 +2272,7 @@ function getUnpaidItems() {
   const b = loadBalance();
   const manual = loadUnpaid().map(u => ({
     kind: 'manual', id: u.id, month: u.month, name: u.name, amount: u.amount, cat: u.cat,
-    cardId: u.cardId, loanId: u.loanId, linkName: u.linkName
+    cardId: u.cardId, loanId: u.loanId, linkName: u.linkName, dueDate: u.dueDate || null, postponedTo: u.postponedTo || null
   }));
 
   // 支出記録で「支払済」のチェックを外したものを自動で合流
@@ -2278,14 +2287,74 @@ function getUnpaidItems() {
             month: e.date ? e.date.slice(0,7) : bucketKey,
             name: e.name, amount: e.amount, date: e.date,
             cat: e.cardId ? 'クレジットカード' : (mode === 'business' ? '仕事の経費' : '家計の支出'),
-            cardId: e.cardId, linkName: e.cardName
+            cardId: e.cardId, linkName: e.cardName, dueDate: e.date || null, postponedTo: e.postponedTo || null
           });
         }
       });
     });
   });
 
-  return [...manual, ...auto].sort((a,b) => a.month.localeCompare(b.month));
+  const all = [...manual, ...auto];
+  // 支払う月：支払期日があればその月、なければ対象月。「来月へ」でずらした先があればそちら
+  all.forEach(u => {
+    const base = u.dueDate ? u.dueDate.slice(0, 7) : u.month;
+    u.dueMonth = u.postponedTo && u.postponedTo > base ? u.postponedTo : base;
+  });
+  return all.sort((a,b) => a.dueMonth.localeCompare(b.dueMonth) || a.month.localeCompare(b.month));
+}
+
+// ---- 今月払えないものを来月にずらす／今月に戻す ----
+function nextMonthKey(ym) {
+  let [y, m] = ym.split('-').map(Number);
+  m += 1; if (m > 12) { m = 1; y += 1; }
+  return `${y}-${String(m).padStart(2, '0')}`;
+}
+// 日付の「日」はそのまま、月だけ ym にする（月末を超えるときは月末）
+function shiftDateToMonth(date, ym) {
+  const [y, m] = ym.split('-').map(Number);
+  const last = new Date(y, m, 0).getDate();
+  return `${ym}-${String(Math.min(parseInt(date.slice(8, 10)) || 1, last)).padStart(2, '0')}`;
+}
+function setUnpaidPostpone(kind, mode, bucketKey, id, on) {
+  const thisMonth = getTodayKey().slice(0, 7);
+  const cur = getUnpaidItems().find(x => x.kind === kind && x.id === id);
+  if (!cur) return;
+  const target = on ? nextMonthKey(cur.dueMonth > thisMonth ? cur.dueMonth : thisMonth) : null;
+  if (kind === 'manual') {
+    const list = loadUnpaid();
+    const u = list.find(x => x.id === id);
+    if (!u) return;
+    if (target) u.postponedTo = target; else delete u.postponedTo;
+    saveUnpaid(list);
+  } else {
+    const arr = (state[mode].entries || {})[bucketKey] || [];
+    const e = arr.find(x => x.id === id);
+    if (!e) return;
+    if (target) e.postponedTo = target; else delete e.postponedTo;
+    saveState();
+  }
+  renderAll();
+}
+// ローンの毎月返済を、今月だけスキップ（来月からはまた出る）
+function setDueSkip(key, on) {
+  const m = loadDuePaid();
+  if (on) m[key] = 'skip'; else delete m[key];
+  localStorage.setItem(DUE_PAID_KEY, JSON.stringify(m));
+  renderDueCard();
+}
+// ファクタリングの返済日を、翌月の同じ日にずらす
+function postponeFactoringRepay(id) {
+  const cases = loadFactoringCases();
+  const c = cases.find(x => x.id === id);
+  if (!c) return;
+  const thisMonth = getTodayKey().slice(0, 7);
+  const baseDate = c.expectedRepayDate || getTodayKey();
+  const baseMonth = baseDate.slice(0, 7) > thisMonth ? baseDate.slice(0, 7) : thisMonth;
+  c.expectedRepayDate = shiftDateToMonth(baseDate, nextMonthKey(baseMonth));
+  saveFactoringCases(cases);
+  renderFactoringManagement();
+  renderFactorySummary();
+  renderAll();
 }
 
 function renderUnpaidList() {
@@ -2295,12 +2364,16 @@ function renderUnpaidList() {
   if (!listEl) return;
 
   const catIcon = { 'クレジットカード':'💳', 'ローン・借金':'📋', '公共料金':'💡', '税金':'🏛️', 'その他':'📝', '家計の支出':'🏠', '仕事の経費':'💼' };
+  const thisMonthU = getTodayKey().slice(0, 7);
 
   listEl.innerHTML = list.length ? list.map(u => `
     <div class="entry" id="unpaid-item-${u.kind}-${u.id}">
-      <span style="font-size:11px;color:var(--text-hint);font-family:var(--mono);white-space:nowrap">${u.month}</span>
-      <span class="entry-name">${catIcon[u.cat]||'📝'} ${u.name}<span class="acc-badge" style="border-color:var(--red);color:var(--red)">${u.linkName || u.cat}</span></span>
+      <span style="font-size:11px;color:var(--text-hint);font-family:var(--mono);white-space:nowrap">${u.dueDate && !u.postponedTo ? u.dueDate.slice(5).replace('-', '/') : u.month}</span>
+      <span class="entry-name">${catIcon[u.cat]||'📝'} ${u.name}<span class="acc-badge" style="border-color:var(--red);color:var(--red)">${u.linkName || u.cat}</span>${u.dueMonth > thisMonthU ? `<span class="acc-badge" style="border-color:var(--gold);color:var(--gold)">${parseInt(u.dueMonth.slice(5, 7))}月へ延期</span>` : ''}</span>
       <span class="entry-amount exp">-${fmt(u.amount)}</span>
+      ${u.postponedTo && u.postponedTo > (u.dueDate ? u.dueDate.slice(0, 7) : u.month)
+        ? `<button class="del-btn" onclick="setUnpaidPostpone('${u.kind}','${u.mode || ''}','${u.bucketKey || ''}',${u.id},false)" title="延期をやめて元の月に戻す">↩</button>`
+        : `<button class="del-btn" onclick="setUnpaidPostpone('${u.kind}','${u.mode || ''}','${u.bucketKey || ''}',${u.id},true)" title="今月は払えない：来月にずらす">⏭</button>`}
       ${u.kind === 'manual' ? `<button class="del-btn" onclick="editUnpaid(${u.id})" title="編集" style="background:var(--win);border-color:var(--gold);color:var(--gold)">✏</button>` : ''}
       <button class="del-btn" onclick="${u.kind === 'manual' ? `markUnpaidDone(${u.id})` : `markAutoUnpaidDone('${u.mode}','${u.bucketKey}',${u.id})`}" title="支払い済みにする">✓</button>
       ${u.kind === 'manual' ? `<button class="del-btn" onclick="deleteUnpaid(${u.id})" title="削除">×</button>` : ''}
@@ -2325,10 +2398,11 @@ function editUnpaid(id) {
   if (!el) return;
   const inpStyle = 'background:var(--win);color:var(--text);border:1px solid var(--border);padding:3px 6px;font-size:12px;width:100%';
   el.innerHTML = `
-    <div style="display:grid;grid-template-columns:90px 1fr 100px auto;gap:6px;align-items:center;width:100%">
+    <div style="display:grid;grid-template-columns:90px 1fr 100px;gap:6px;align-items:center;width:100%">
       <input type="month" id="uedit-month-${id}" value="${u.month}" style="${inpStyle}">
       <input type="text" id="uedit-name-${id}" value="${u.name}" style="${inpStyle}">
       <input type="number" id="uedit-amount-${id}" value="${u.amount}" style="${inpStyle}">
+      <div style="display:flex;gap:4px;align-items:center"><span style="font-size:10px;color:var(--text-hint);white-space:nowrap">期日</span><input type="date" id="uedit-due-${id}" value="${u.dueDate || ''}" style="${inpStyle}"></div>
       <div style="display:flex;gap:4px">
         <button class="add-btn green" onclick="saveUnpaidEdit(${id})" style="height:28px;padding:0 10px;font-size:12px">保存</button>
         <button class="del-btn" onclick="renderUnpaidList()" title="キャンセル">×</button>
@@ -2344,7 +2418,9 @@ function saveUnpaidEdit(id) {
   const name = document.getElementById(`uedit-name-${id}`).value.trim();
   const amount = parseFloat(document.getElementById(`uedit-amount-${id}`).value);
   if (!name || isNaN(amount) || amount <= 0) return;
-  u.month = month || u.month;
+  const dueVal = document.getElementById(`uedit-due-${id}`);
+  if (dueVal) { if (dueVal.value) u.dueDate = dueVal.value; else delete u.dueDate; }
+  u.month = month || (dueVal && dueVal.value ? dueVal.value.slice(0, 7) : u.month);
   u.name = name;
   u.amount = amount;
   saveUnpaid(list);
@@ -4015,7 +4091,7 @@ function calcTodaySpendable() {
   // 今月の固定支出合計（ローン月返済 + 未払い今月分）
   const loanTotal = (b.loans||[]).reduce((s,l) => s + (l.monthly||0), 0);
   const unpaidThisMonth = getUnpaidItems()
-    .filter(u => u.month === thisMonth1)
+    .filter(u => u.dueMonth === thisMonth1)
     .reduce((s,u) => s + u.amount, 0);
   const fixedExpenses = loanTotal + unpaidThisMonth;
 
@@ -5467,12 +5543,12 @@ function recordLoanRepayment(id) {
   const arr = getEntries('personal', y, m - 1); arr.unshift(entry); setEntries('personal', y, m - 1, arr);
   // 今月の支払い予定のチェックも付ける
   const dueKey = `${date.slice(0, 7)}:loan:${id}`;
-  const duePaid = loadDuePaid(); const hadDue = !!duePaid[dueKey];
+  const duePaid = loadDuePaid(); const prevDue = duePaid[dueKey]; const hadDue = prevDue === true;
   if (!hadDue) { duePaid[dueKey] = true; localStorage.setItem(DUE_PAID_KEY, JSON.stringify(duePaid)); }
   renderAll();
   showUndoToast(`${l.name} に ${fmt(amount)} 返済しました（残高 ${fmt(l.balance)}）`, () => {
     undoLoanRepayment(entry, y, m - 1);
-    if (!hadDue) { const dp = loadDuePaid(); delete dp[dueKey]; localStorage.setItem(DUE_PAID_KEY, JSON.stringify(dp)); }
+    if (!hadDue) { const dp = loadDuePaid(); if (prevDue) dp[dueKey] = prevDue; else delete dp[dueKey]; localStorage.setItem(DUE_PAID_KEY, JSON.stringify(dp)); }
     renderAll();
   });
 }
@@ -5647,7 +5723,7 @@ function renderBalance() {
   const repaidNow = loanRepaidThisMonth(py, pm);
   const loanTotal = b.loans.reduce((s,l) => s + Math.max(0, Math.min(l.monthly, l.balance + (repaidNow.sums[l.id] || 0)) - (repaidNow.sums[l.id] || 0)), 0);
   const thisMonthKey = getTodayKey().slice(0,7);
-  const unpaidThisMonth = getUnpaidItems().filter(u => u.month === thisMonthKey).reduce((s,u) => s + u.amount, 0);
+  const unpaidThisMonth = getUnpaidItems().filter(u => u.dueMonth === thisMonthKey).reduce((s,u) => s + u.amount, 0);
   const endBalance = totalAcc + monthIncome - monthExpense - loanTotal;
 
   const forecastEl = document.getElementById('cf-forecast');
@@ -5798,19 +5874,22 @@ function renderDueCard() {
     if (c.expectedRepayDate) {
       if (c.expectedRepayDate.slice(0, 7) > thisMonth) return;
     } else if (c.status !== 'received') return;
-    items.push({ icon: '💴', name: `ファクタリング返済（${c.companyName || '不明'}）`, badge: c.memo || '', amount: fcRepayAmount(c), date: c.expectedRepayDate || null });
+    items.push({ icon: '💴', name: `ファクタリング返済（${c.companyName || '不明'}）`, badge: c.memo || '', amount: fcRepayAmount(c), date: c.expectedRepayDate || null, skip: `postponeFactoringRepay('${c.id}')` });
   });
 
   // 未払い一覧
   const unpaid = getUnpaidItems();
-  unpaid.filter(u => u.month <= thisMonth).forEach(u => {
+  unpaid.filter(u => u.dueMonth <= thisMonth).forEach(u => {
     let date = null;
-    if (u.kind === 'auto' && u.date) date = u.date;
+    const moved = u.postponedTo && u.postponedTo === u.dueMonth;
+    if (u.dueDate) date = moved ? shiftDateToMonth(u.dueDate, u.dueMonth) : u.dueDate;
+    else if (u.kind === 'auto' && u.date) date = u.date;
     else if (u.cardId) { const card = (b.cards || []).find(c => c.id === u.cardId); if (card) date = nextBusinessDay(dayToDate(card.day)); }
     else if (u.loanId) { const loan = (b.loans || []).find(l => l.id === u.loanId); if (loan) date = dayToDate(loan.day); }
-    const carry = u.month < thisMonth;
+    const carry = u.dueMonth < thisMonth;
     items.push({ icon: u.cardId ? '💳' : u.loanId ? '📋' : '⚠', name: u.name, badge: u.linkName || u.cat, amount: u.amount, date,
-      carryLabel: carry ? `${parseInt(u.month.slice(5, 7))}月分の持ち越し` : '' });
+      carryLabel: moved ? '延期分' : carry ? `${parseInt(u.dueMonth.slice(5, 7))}月分の持ち越し` : '',
+      skip: `setUnpaidPostpone('${u.kind}','${u.mode || ''}','${u.bucketKey || ''}',${u.id},true)` });
   });
 
   // カード会社の確定額を入力した今月の引き落とし（未払い一覧に同じカードの分があるときは二重にしない）
@@ -5827,7 +5906,7 @@ function renderDueCard() {
     if (!(l.monthly > 0) || !(l.balance > 0)) return;
     if (unpaid.some(u => u.loanId === l.id && u.month === thisMonth)) return;
     const key = `${thisMonth}:loan:${l.id}`;
-    items.push({ icon: '📋', name: `${l.name} 毎月返済`, badge: 'ローン・借金', amount: Math.min(l.monthly, l.balance), date: dayToDate(l.day), paidKey: key, paid: !!duePaid[key] });
+    items.push({ icon: '📋', name: `${l.name} 毎月返済`, badge: 'ローン・借金', amount: Math.min(l.monthly, l.balance), date: dayToDate(l.day), paidKey: key, paid: duePaid[key] === true, skipped: duePaid[key] === 'skip', skipKey: key });
   });
 
   items.forEach(it => {
@@ -5856,22 +5935,27 @@ function renderDueCard() {
 
   const listHtml = items.map(it => {
     const dl = dateLabel(it);
-    const alert = !it.paid && (it.top || (it.days !== null && it.days <= 0));
+    const alert = !it.paid && !it.skipped && (it.top || (it.days !== null && it.days <= 0));
     return `
-    <div class="entry" style="${it.paid ? 'opacity:0.5;' : alert ? 'border-color:var(--red);background:rgba(244,63,94,0.1);' : ''}">
-      ${it.paidKey ? `<input type="checkbox" ${it.paid ? 'checked' : ''} onchange="toggleDuePaid('${it.paidKey}', this.checked)" title="支払い済みにする" style="width:16px;height:16px;cursor:pointer;flex:none">` : ''}
+    <div class="entry" style="${it.paid || it.skipped ? 'opacity:0.5;' : alert ? 'border-color:var(--red);background:rgba(244,63,94,0.1);' : ''}">
+      ${it.paidKey && !it.skipped ? `<input type="checkbox" ${it.paid ? 'checked' : ''} onchange="toggleDuePaid('${it.paidKey}', this.checked)" title="支払い済みにする" style="width:16px;height:16px;cursor:pointer;flex:none">` : ''}
       <span style="font-size:11px;font-family:var(--mono);white-space:nowrap;color:${dl.color}">${dl.text}</span>
-      <span class="entry-name" style="${it.paid ? 'text-decoration:line-through' : ''}">${it.icon} ${esc(it.name)}${it.badge ? `<span class="acc-badge">${esc(it.badge)}</span>` : ''}${it.carryLabel ? `<span class="acc-badge" style="border-color:var(--red);color:var(--red)">${it.carryLabel}</span>` : ''}${it.paid ? '<span class="entry-status status-done">支払い済み</span>' : ''}</span>
-      <span class="entry-amount exp" style="${it.paid ? 'text-decoration:line-through' : ''}">-${fmt(it.amount)}</span>
+      <span class="entry-name" style="${it.paid || it.skipped ? 'text-decoration:line-through' : ''}">${it.icon} ${esc(it.name)}${it.badge ? `<span class="acc-badge">${esc(it.badge)}</span>` : ''}${it.carryLabel ? `<span class="acc-badge" style="border-color:var(--red);color:var(--red)">${it.carryLabel}</span>` : ''}${it.paid ? '<span class="entry-status status-done">支払い済み</span>' : ''}${it.skipped ? '<span class="entry-status status-pending">今月スキップ</span>' : ''}</span>
+      <span class="entry-amount exp" style="${it.paid || it.skipped ? 'text-decoration:line-through' : ''}">-${fmt(it.amount)}</span>
+      ${it.skipped ? `<button class="del-btn" onclick="setDueSkip('${it.skipKey}', false)" title="今月に戻す">↩</button>`
+        : !it.paid && it.skip ? `<button class="del-btn" onclick="${it.skip}" title="今月は払えない：来月にずらす">⏭</button>`
+        : !it.paid && it.skipKey ? `<button class="del-btn" onclick="setDueSkip('${it.skipKey}', true)" title="今月は払えない：今月はスキップ">⏭</button>` : ''}
     </div>`;
   }).join('');
 
-  const total = items.filter(it => !it.paid).reduce((s, it) => s + it.amount, 0);
+  const total = items.filter(it => !it.paid && !it.skipped).reduce((s, it) => s + it.amount, 0);
+  const deferred = unpaid.filter(u => u.dueMonth > thisMonth && u.postponedTo);
   const totalAcc = (b.accounts || []).reduce((s, a) => s + a.balance, 0);
   const shortage = total - totalAcc;
   const labelStyle = 'font-size:10px;color:var(--text-hint);font-family:var(--mono);letter-spacing:.8px;margin-bottom:4px';
   el.innerHTML = `
     <div class="entry-list">${listHtml}</div>
+    ${deferred.length ? `<div style="font-size:11px;color:var(--text-hint);margin-top:8px">⏭ 来月以降にずらした未払い ${deferred.length}件（${fmt(deferred.reduce((s, u) => s + u.amount, 0))}）は「⚠ 未払い」で確認できます</div>` : ''}
     <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-top:14px">
       <div>
         <div style="${labelStyle}">これから払う合計</div>
@@ -7992,6 +8076,7 @@ function renderFactoringManagement() {
           ${c.status === 'received' ? `<span style="font-size:11px;color:var(--text-muted)">入金した日 <input type="date" value="${c.actualReceiveDate || ''}" onchange="editFactoringReceiveDate('${c.id}',this.value)" style="font-size:12px;width:auto;padding:3px 6px"></span>` : ''}
           ${c.status === 'received' ? `<button class="add-btn" style="font-size:11px;padding:4px 10px;width:auto;height:auto;border-color:var(--mp);color:var(--mp)" onclick="updateFactoringCaseStatus('${c.id}','repaid')">返済済にする</button>` : ''}
           <button class="add-btn" style="font-size:11px;padding:4px 10px;width:auto;height:auto;background:var(--win);border-color:var(--gold);color:var(--gold)" onclick="editFactoringRepay('${c.id}')">✏ 返済日・返済額</button>
+          <button class="add-btn" style="font-size:11px;padding:4px 10px;width:auto;height:auto" onclick="postponeFactoringRepay('${c.id}')" title="今月は払えない：返済日を来月にずらす">⏭ 返済を来月に</button>
         </div>
       </div>`;
     }
