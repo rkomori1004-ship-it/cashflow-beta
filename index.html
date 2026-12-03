@@ -2637,7 +2637,7 @@ function addEntry(mode, type) {
           bizEntries.unshift({
             id: Date.now() + 1,
             date: entry.date, name: `${entry.name}（家事按分${rate}%）`,
-            amount: allocAmount, type: 'expense', cat: bizCat, paid: true
+            amount: allocAmount, type: 'expense', cat: bizCat, paid: true, allocOf: entry.id
           });
           setEntries('business', bYear, bMonth, bizEntries);
         }
@@ -3549,7 +3549,8 @@ function renderLedgerTotal(mode) {
   const sum = (m, t) => getEntries(m, year, month).filter(e => e.type === t).reduce((s, e) => s + e.amount, 0);
   const pI = sum('personal', 'income'), pE = sum('personal', 'expense');
   const bI = sum('business', 'income'), bE = sum('business', 'expense');
-  const inc = pI + bI, exp = pE + bE, net = inc - exp;
+  const allocDup = getEntries('business', year, month).filter(isAllocShare).reduce((s, e) => s + e.amount, 0);
+  const inc = pI + bI, exp = pE + bE - allocDup, net = inc - exp;
   const sg = n => (n >= 0 ? '+' : '−') + fmt(Math.abs(n));
   const open = uiPrefGet('cf-ui-total-detail', '0') === '1';
   const row = (label, i, e) => `<div class="lt-row"><span>${label}</span><span class="pos">${fmt(i)}</span><span class="neg">${fmt(e)}</span><span class="${i - e >= 0 ? 'pos' : 'neg'}">${sg(i - e)}</span></div>`;
@@ -3564,6 +3565,7 @@ function renderLedgerTotal(mode) {
     ${open ? `<div class="lt-detail">
       <div class="lt-row lt-th"><span></span><span>収入・売上</span><span>支出・経費</span><span>差額</span></div>
       ${row('🏠 家計', pI, pE)}${row('💼 仕事', bI, bE)}
+      ${allocDup ? `<div style="font-size:10px;color:var(--text-hint);padding:2px 0 4px">※ 家事按分の経費 ${fmt(allocDup)} は、家計の支払いと同じお金なので、合算の支出には入れていません</div>` : ''}
     </div>` : ''}`;
 }
 function toggleLedgerDetail() {
@@ -3721,7 +3723,7 @@ function renderOverview() {
   const pInc = pE.filter(e=>e.type==='income').reduce((s,e)=>s+e.amount,0);
   const pExp = pE.filter(e=>e.type==='expense').reduce((s,e)=>s+e.amount,0);
   const bInc = bE.filter(e=>e.type==='income').reduce((s,e)=>s+e.amount,0);
-  const bExp = bE.filter(e=>e.type==='expense').reduce((s,e)=>s+e.amount,0);
+  const bExp = bE.filter(e=>e.type==='expense' && !isAllocShare(e)).reduce((s,e)=>s+e.amount,0);
   const totalInc = pInc + bInc, totalExp = pExp + bExp, net = totalInc - totalExp;
   const rate = totalInc > 0 ? Math.round(net/totalInc*100) : 0;
 
@@ -3741,7 +3743,7 @@ function renderOverview() {
   });
   const totalExpenses = months.map(({year:y,month:m}) => {
     const pe = getEntries('personal',y,m).filter(e=>e.type==='expense').reduce((s,e)=>s+e.amount,0);
-    const be = getEntries('business',y,m).filter(e=>e.type==='expense').reduce((s,e)=>s+e.amount,0);
+    const be = getEntries('business',y,m).filter(e=>e.type==='expense' && !isAllocShare(e)).reduce((s,e)=>s+e.amount,0);
     return pe+be;
   });
   const nets = totalIncomes.map((v,i) => v - totalExpenses[i]);
@@ -3774,7 +3776,7 @@ function renderOverview() {
 // ---- 日別支出ペース（累積） ----
 function renderDailyPaceChart(year, month, pE, bE) {
   const daysInMonth = new Date(year, month + 1, 0).getDate();
-  const allExpenses = [...pE, ...bE].filter(e => e.type === 'expense' && e.date);
+  const allExpenses = [...pE, ...bE].filter(e => e.type === 'expense' && e.date && !isAllocShare(e));
   const dailyTotals = new Array(daysInMonth + 1).fill(0);
   allExpenses.forEach(e => {
     const day = parseInt(e.date.slice(8, 10));
@@ -3828,7 +3830,7 @@ function renderWeekdayChart() {
 
   months.forEach(({year:y, month:m}) => {
     const entries = [...getEntries('personal', y, m), ...getEntries('business', y, m)]
-      .filter(e => e.type === 'expense' && e.date);
+      .filter(e => e.type === 'expense' && e.date && !isAllocShare(e));
     entries.forEach(e => {
       const d = new Date(e.date);
       if (isNaN(d.getTime())) return;
@@ -4134,7 +4136,7 @@ function renderWeeklyOverview() {
   // 個人の月を基準に総合週次を表示
   const pEntries = getEntries('personal', py, pm);
   const bEntries = getEntries('business', by, bm);
-  const allEntries = [...pEntries, ...bEntries];
+  const allEntries = [...pEntries, ...bEntries.filter(e => !isAllocShare(e))];
   const rows = buildWeekRows(allEntries.filter(e => !isLoanRepay(e)), py, pm);
   const repaid = allEntries.filter(isLoanRepay).reduce((s, e) => s + e.amount, 0);
   el.innerHTML = weeklyTableHTML(rows) + (repaid ? `<div class="pl-s" style="margin-top:6px">※ 借金の返済 ${fmt(repaid)} は別枠のため含めていません</div>` : '');
@@ -5751,6 +5753,8 @@ function saveAccountEdit(id) {
 
 // ---- 借金の返済 ----
 // 返済の記録（ローン紐付けの支出）。分析では普通の支出と分けて「別枠」で扱う
+// 家事按分で、家計の支払いから自動で仕事の経費に入れた分。お金が出ていくのは1回だけなので、家計＋仕事の合算では数えない
+function isAllocShare(e) { return !!e && e.type === 'expense' && (e.allocOf != null || /（家事按分\d+(\.\d+)?%）$/.test(e.name || '')); }
 function isLoanRepay(e) { return e && e.type === 'expense' && (e.loanRepay === true || e.loanId != null); }
 
 function openLoanRepay(id) {
@@ -6784,6 +6788,7 @@ function getDailyPL(year, month) {
   const curKey = mkey(year, month);
   ['personal', 'business'].forEach(mode => Object.entries(state[mode].entries || {}).forEach(([k, arr]) => (arr || []).forEach(e => {
     if (e.type !== 'expense') return;
+    if (mode === 'business' && isAllocShare(e)) return; // 家計の支払いと重複する按分の経費は数えない
     const inThisBucket = k === curKey;
     if (isLoanRepay(e)) { if (inThisBucket) loanRepaid += e.amount; return; } // 借金の返済は別枠
     if (e.date && e.date.slice(0, 7) === ym) {
