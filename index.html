@@ -5406,6 +5406,8 @@ function ccStatus(card, unpaidItems) {
 
 // ---- カードの引き落としを「引落済み」にする ----
 // 引き落とし口座から金額を引き、分割・リボ残債をその月の分割・リボの分だけ減らす
+const _ccMoreOpen = new Set();
+function ccMoreToggle(id, open) { if (open) _ccMoreOpen.add(id); else _ccMoreOpen.delete(id); }
 function openCardPay(cardId, k) {
   const b = loadBalance();
   const c = (b.cards || []).find(x => x.id === cardId);
@@ -5940,7 +5942,7 @@ function renderBalance() {
         <button class="del-btn" onclick="deleteCreditCard(${c.id})">×</button>
       </div>
       <div class="cc-sched">
-        ${st.months.map((x, k) => `
+        ${st.months.map((x, k) => `${k === 1 ? `<details class="cc-more" ${_ccMoreOpen.has(c.id) ? 'open' : ''} ontoggle="ccMoreToggle(${c.id}, this.open)"><summary style="cursor:pointer;font-size:11px;color:var(--text-muted);padding:4px 2px">翌月以降の予定（${fmt(st.months[1].amount)} ・ ${fmt(st.months[2].amount)}）</summary><div style="display:flex;flex-direction:column;gap:4px;margin-top:4px">` : ''}
         <div class="cc-row${k === 0 ? ' now' : ''}${x.paid ? ' paid' : ''}">
           <span class="cc-when">${mLabels[k]}<b>${ccMdw(x.payDate)}</b>${x.payDate !== x.nominal ? `<i title="${ccMd(x.nominal)}が休日のため">${ccMd(x.nominal)}→翌営業日</i>` : ''}</span>
           <span class="cc-src">${srcLabel(x)}</span>
@@ -5949,7 +5951,7 @@ function renderBalance() {
             ${x.paid ? `<button class="del-btn" onclick="unmarkCardMonthPaid(${c.id}, '${x.month}')" style="font-size:10px;padding:0 4px">取り消す</button>`
               : `<button class="add-toggle" onclick="openCardPay(${c.id}, ${k})" style="font-size:10px;padding:2px 8px${x.overdue ? ';color:var(--gold);border-color:var(--gold)' : ''}">✓ 引落済み</button>`}
           </span>
-        </div>`).join('')}
+        </div>${k === 2 ? '</div></details>' : ''}`).join('')}
       </div>
       <div id="cc-pay-${c.id}"></div>
       <button class="add-toggle" onclick="editCardStatements(${c.id})" style="align-self:flex-start;font-size:11px;padding:3px 10px">📝 引き落とし額（明細の金額）を入力</button>
