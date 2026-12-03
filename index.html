@@ -476,6 +476,7 @@ select option { background: rgba(255,255,255,0.04); }
 .progress-bar.over { background: var(--red); box-shadow: 0 0 6px rgba(244,63,94,0.5); }
 
 /* Entry list */
+#personal-recent:empty::after, #business-recent:empty::after { content: none; display: none; }
 /* 並べ替えのつまみ（口座・カード・ローン） */
 .drag-handle { cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; color: var(--text-hint); padding: 2px 6px 2px 0; font-size: 18px; line-height: 1; flex: none; }
 .drag-handle:active { cursor: grabbing; }
@@ -895,9 +896,12 @@ input[type=checkbox] { accent-color: #34d399; }
         <datalist id="p-exp-namelist"></datalist>
         <div class="field"><label>金額（円）</label><input id="p-exp-amount" type="number" placeholder="80000" oninput="updateAllocHint()" onkeydown="if(event.key==='Enter')addEntry('personal','expense')"></div>
         <div class="field"><label>カテゴリ</label>
-          <select id="p-exp-cat" onchange="updateAllocHint()">
-            <option>家賃・住宅費</option><option>食費</option><option>日用品</option><option>光熱費</option><option>交通費</option><option>通信費</option><option>娯楽・外食</option><option>美容・理髪</option><option>医療・保険</option><option>教育</option><option>衣類</option><option>その他</option>
+          <select id="p-exp-cat" onchange="updateAllocHint();updateRepayOptions('personal')">
+            <option>家賃・住宅費</option><option>食費</option><option>日用品</option><option>光熱費</option><option>交通費</option><option>通信費</option><option>娯楽・外食</option><option>美容・理髪</option><option>医療・保険</option><option>教育</option><option>衣類</option><option>ローン・借金</option><option>その他</option>
           </select>
+        </div>
+        <div class="field" id="p-exp-repay-wrap" style="display:none;grid-column:1/-1"><label>どの返済ですか？（登録してあるものから選ぶ）</label>
+          <select id="p-exp-repay" onchange="onRepayPick('personal')"></select>
         </div>
         <div class="field"><label>支払い方法</label>
           <select id="p-exp-account"></select>
@@ -983,9 +987,12 @@ input[type=checkbox] { accent-color: #34d399; }
         <datalist id="b-exp-namelist"></datalist>
         <div class="field"><label>金額（円）</label><input id="b-exp-amount" type="number" placeholder="10000" onkeydown="if(event.key==='Enter')addEntry('business','expense')"></div>
         <div class="field"><label>カテゴリ</label>
-          <select id="b-exp-cat">
-            <option>家賃・地代</option><option>水道光熱費</option><option>通信費</option><option>ソフトウェア・SaaS</option><option>交通費</option><option>機材・備品</option><option>外注費</option><option>交際費</option><option>会議費</option><option>書籍・学習</option><option>健康投資</option><option>広告宣伝</option><option>その他経費</option>
+          <select id="b-exp-cat" onchange="updateRepayOptions('business')">
+            <option>家賃・地代</option><option>水道光熱費</option><option>通信費</option><option>ソフトウェア・SaaS</option><option>交通費</option><option>機材・備品</option><option>外注費</option><option>交際費</option><option>会議費</option><option>書籍・学習</option><option>健康投資</option><option>広告宣伝</option><option>ローン・借金</option><option>その他経費</option>
           </select>
+        </div>
+        <div class="field" id="b-exp-repay-wrap" style="display:none;grid-column:1/-1"><label>どの返済ですか？（登録してあるものから選ぶ）</label>
+          <select id="b-exp-repay" onchange="onRepayPick('business')"></select>
         </div>
         <div class="field"><label>支払い方法</label>
           <select id="b-exp-account"></select>
@@ -2132,7 +2139,7 @@ function addUnpaid() {
     const b = loadBalance();
     if (catEl.value === 'クレジットカード') {
       const card = (b.cards||[]).find(c => c.id === parseInt(linkEl.value));
-      if (card) { item.cardId = card.id; item.linkName = card.name; }
+      if (card) { item.cardId = card.id; item.linkName = card.name; if (!accEl.value && card.accountId) { const ca = (loadBalance().accounts || []).find(a => a.id === card.accountId); if (ca) { item.accountId = ca.id; item.accountName = ca.name; } } }
     } else {
       const loan = (b.loans||[]).find(l => l.id === parseInt(linkEl.value));
       if (loan) { item.loanId = loan.id; item.linkName = loan.name; }
@@ -2276,7 +2283,7 @@ function getUnpaidItems() {
   const b = loadBalance();
   const manual = loadUnpaid().map(u => ({
     kind: 'manual', id: u.id, month: u.month, name: u.name, amount: u.amount, cat: u.cat,
-    cardId: u.cardId, loanId: u.loanId, linkName: u.linkName, dueDate: u.dueDate || null, postponedTo: u.postponedTo || null
+    cardId: u.cardId, loanId: u.loanId, linkName: u.linkName, dueDate: u.dueDate || null, postponedTo: u.postponedTo || null, accountId: u.accountId || null, accountName: u.accountName || ''
   }));
 
   // 支出記録で「支払済」のチェックを外したものを自動で合流
@@ -2291,7 +2298,7 @@ function getUnpaidItems() {
             month: e.date ? e.date.slice(0,7) : bucketKey,
             name: e.name, amount: e.amount, date: e.date,
             cat: e.cardId ? 'クレジットカード' : (mode === 'business' ? '仕事の経費' : '家計の支出'),
-            cardId: e.cardId, linkName: e.cardName, dueDate: e.date || null, postponedTo: e.postponedTo || null
+            cardId: e.cardId, linkName: e.cardName, dueDate: e.date || null, postponedTo: e.postponedTo || null, accountId: e.accountId || null, accountName: e.accountName || ''
           });
         }
       });
@@ -2373,7 +2380,7 @@ function renderUnpaidList() {
   listEl.innerHTML = list.length ? list.map(u => `
     <div class="entry" id="unpaid-item-${u.kind}-${u.id}">
       <span style="font-size:11px;color:var(--text-hint);font-family:var(--mono);white-space:nowrap">${u.dueDate && !u.postponedTo ? u.dueDate.slice(5).replace('-', '/') : u.month}</span>
-      <span class="entry-name">${catIcon[u.cat]||'📝'} ${u.name}<span class="acc-badge" style="border-color:var(--red);color:var(--red)">${u.linkName || u.cat}</span>${u.dueMonth > thisMonthU ? `<span class="acc-badge" style="border-color:var(--gold);color:var(--gold)">${parseInt(u.dueMonth.slice(5, 7))}月へ延期</span>` : ''}</span>
+      <span class="entry-name">${catIcon[u.cat]||'📝'} ${u.name}<span class="acc-badge" style="border-color:var(--red);color:var(--red)">${u.linkName || u.cat}</span>${u.accountName ? `<span class="acc-badge">🏦${u.accountName}</span>` : '<span class="acc-badge" style="color:var(--text-hint)" title="✏で支払い元の口座を指定すると、支払い済みにしたとき残高から引かれます">口座未指定</span>'}${u.dueMonth > thisMonthU ? `<span class="acc-badge" style="border-color:var(--gold);color:var(--gold)">${parseInt(u.dueMonth.slice(5, 7))}月へ延期</span>` : ''}</span>
       <span class="entry-amount exp">-${fmt(u.amount)}</span>
       ${u.postponedTo && u.postponedTo > (u.dueDate ? u.dueDate.slice(0, 7) : u.month)
         ? `<button class="del-btn" onclick="setUnpaidPostpone('${u.kind}','${u.mode || ''}','${u.bucketKey || ''}',${u.id},false)" title="延期をやめて元の月に戻す">↩</button>`
@@ -2407,6 +2414,7 @@ function editUnpaid(id) {
       <input type="text" id="uedit-name-${id}" value="${u.name}" style="${inpStyle}">
       <input type="number" id="uedit-amount-${id}" value="${u.amount}" style="${inpStyle}">
       <div style="display:flex;gap:4px;align-items:center"><span style="font-size:10px;color:var(--text-hint);white-space:nowrap">期日</span><input type="date" id="uedit-due-${id}" value="${u.dueDate || ''}" style="${inpStyle}"></div>
+      <div style="display:flex;gap:4px;align-items:center;grid-column:1/-1"><span style="font-size:10px;color:var(--text-hint);white-space:nowrap">支払い元の口座</span><select id="uedit-acc-${id}" style="${inpStyle}"><option value="">未指定（残高に反映しない）</option>${(loadBalance().accounts || []).map(a => `<option value="${a.id}" ${a.id === u.accountId ? 'selected' : ''}>🏦 ${a.name}（${fmt(a.balance)}）</option>`).join('')}</select></div>
       <div style="display:flex;gap:4px">
         <button class="add-btn green" onclick="saveUnpaidEdit(${id})" style="height:28px;padding:0 10px;font-size:12px">保存</button>
         <button class="del-btn" onclick="renderUnpaidList()" title="キャンセル">×</button>
@@ -2424,6 +2432,11 @@ function saveUnpaidEdit(id) {
   if (!name || isNaN(amount) || amount <= 0) return;
   const dueVal = document.getElementById(`uedit-due-${id}`);
   if (dueVal) { if (dueVal.value) u.dueDate = dueVal.value; else delete u.dueDate; }
+  const accVal = document.getElementById(`uedit-acc-${id}`);
+  if (accVal) {
+    const acc = (loadBalance().accounts || []).find(a => String(a.id) === accVal.value);
+    if (acc) { u.accountId = acc.id; u.accountName = acc.name; } else { delete u.accountId; delete u.accountName; }
+  }
   u.month = month || (dueVal && dueVal.value ? dueVal.value.slice(0, 7) : u.month);
   u.name = name;
   u.amount = amount;
@@ -2559,6 +2572,11 @@ function addEntry(mode, type) {
     entry.cardName = card ? card.name : '';
     // クレカ払いは口座残高を即時変動させない（引き落とし日に別途処理）
   }
+  // 「ローン・借金」で返済先を選んでいたら、残高・未払い・ファクタリングとつなぐ（支払い済みのときだけ）
+  if (!isInc && entry.paid !== false && catEl.value === 'ローン・借金') {
+    const repaySel = document.getElementById(`${p}-exp-repay`);
+    if (repaySel && repaySel.value) applyRepayLink(entry, repaySel.value, amount);
+  }
   entries.unshift(entry);
   setEntries(mode, year, month, entries);
 
@@ -2589,12 +2607,101 @@ function addEntry(mode, type) {
 
   awardDailyXP();
   nameEl.value = ''; amountEl.value = '';
+  { const rs = document.getElementById(`${p}-exp-repay`); if (rs) rs.value = ''; }
   const paidElReset = document.getElementById(`${p}-exp-paid`);
   if (paidElReset) paidElReset.checked = true;
   const allocHintReset = document.getElementById('alloc-hint');
   if (allocHintReset) allocHintReset.style.display = 'none';
   nameEl.focus();
   renderAll();
+}
+
+// ---- 支出入力で「ローン・借金」を選んだとき、登録してある返済先から選ぶ ----
+function updateRepayOptions(mode) {
+  const p = mode === 'business' ? 'b' : 'p';
+  const catEl = document.getElementById(`${p}-exp-cat`);
+  const wrap = document.getElementById(`${p}-exp-repay-wrap`);
+  const sel = document.getElementById(`${p}-exp-repay`);
+  if (!catEl || !wrap || !sel) return;
+  const on = catEl.value === 'ローン・借金';
+  wrap.style.display = on ? '' : 'none';
+  if (!on) { sel.innerHTML = ''; return; }
+  const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+  const prev = sel.value;
+  const b = loadBalance();
+  const loans = (b.loans || []).filter(l => l.balance > 0);
+  const unpaid = loadUnpaid();
+  const cases = loadFactoringCases().filter(c => c.status !== 'repaid');
+  let html = '<option value="">紐づけない（記録だけ）</option>';
+  if (loans.length) html += `<optgroup label="📋 ローン・借金">${loans.map(l => `<option value="loan:${l.id}">${esc(l.name)}（残 ${fmt(l.balance)}${l.monthly ? `・月 ${fmt(l.monthly)}` : ''}）</option>`).join('')}</optgroup>`;
+  if (unpaid.length) html += `<optgroup label="⚠ 未払い一覧">${unpaid.map(u => `<option value="unpaid:${u.id}">${esc(u.name)}（${esc(u.month)}・${fmt(u.amount)}）</option>`).join('')}</optgroup>`;
+  if (cases.length) html += `<optgroup label="💴 ファクタリングの返済">${cases.map(c => `<option value="fc:${esc(c.id)}">${esc(c.companyName || '不明')}（返済 ${fmt(fcRepayAmount(c))}${c.expectedRepayDate ? `・${esc(c.expectedRepayDate.slice(5).replace('-', '/'))}` : ''}）</option>`).join('')}</optgroup>`;
+  sel.innerHTML = html;
+  if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
+}
+// 選んだ返済先に合わせて、内容・金額が空なら入れる
+function onRepayPick(mode) {
+  const p = mode === 'business' ? 'b' : 'p';
+  const v = document.getElementById(`${p}-exp-repay`).value;
+  const nameEl = document.getElementById(`${p}-exp-name`), amountEl = document.getElementById(`${p}-exp-amount`);
+  if (!v) return;
+  const [kind, id] = [v.slice(0, v.indexOf(':')), v.slice(v.indexOf(':') + 1)];
+  let name = '', amount = 0;
+  if (kind === 'loan') { const l = (loadBalance().loans || []).find(x => String(x.id) === id); if (l) { name = `${l.name} 返済`; amount = Math.min(l.monthly || l.balance, l.balance); } }
+  else if (kind === 'unpaid') { const u = loadUnpaid().find(x => String(x.id) === id); if (u) { name = u.name; amount = u.amount; } }
+  else if (kind === 'fc') { const c = loadFactoringCases().find(x => String(x.id) === id); if (c) { name = `ファクタリング返済（${c.companyName || '不明'}）`; amount = fcRepayAmount(c); } }
+  if (nameEl && !nameEl.value.trim() && name) nameEl.value = name;
+  if (amountEl && !amountEl.value && amount) amountEl.value = amount;
+}
+// 記録する支出を、選んだ返済先とつなぐ（ローン残高を減らす／未払いを消す／ファクタリングを返済済みに）
+function applyRepayLink(entry, link, amount) {
+  const kind = link.slice(0, link.indexOf(':')), id = link.slice(link.indexOf(':') + 1);
+  const day = entry.date || getTodayKey();
+  const reduceLoan = loanId => {
+    const b = loadBalance();
+    const l = (b.loans || []).find(x => x.id === loanId);
+    if (!l) return false;
+    entry.loanBalanceBefore = l.balance;
+    l.balance = Math.max(0, l.balance - amount);
+    saveBalance(b);
+    entry.loanId = loanId; entry.loanRepay = true; entry.linkName = l.name;
+    const dueKey = `${day.slice(0, 7)}:loan:${loanId}`;
+    const dp = loadDuePaid();
+    if (dp[dueKey] !== true) { dp[dueKey] = true; localStorage.setItem(DUE_PAID_KEY, JSON.stringify(dp)); }
+    return true;
+  };
+  if (kind === 'loan') {
+    reduceLoan(parseInt(id));
+  } else if (kind === 'unpaid') {
+    const list = loadUnpaid();
+    const u = list.find(x => String(x.id) === id);
+    if (!u) return;
+    if (amount < u.amount) {
+      u.amount -= amount; // 一部だけ払った：未払いは残りの金額にする
+      saveUnpaid(list);
+    } else {
+      saveUnpaid(list.filter(x => x !== u));
+      if (u.cardId) {
+        const b = loadBalance();
+        const card = (b.cards || []).find(c => c.id === u.cardId);
+        if (card && !(card.paidMonths || {})[u.month]) {
+          const inst = Math.min(card.installment > 0 ? card.installment : 0, card.debt || 0);
+          card.debt = (card.debt || 0) - inst;
+          card.paidMonths = card.paidMonths || {};
+          card.paidMonths[u.month] = { amount: u.amount, inst, accountId: null, accountName: entry.accountName || '', at: getTodayKey(), viaUnpaid: true };
+          saveBalance(b);
+        }
+      }
+    }
+    if (u.loanId) reduceLoan(u.loanId);
+  } else if (kind === 'fc') {
+    const cases = loadFactoringCases();
+    const c = cases.find(x => String(x.id) === id);
+    if (!c) return;
+    c.status = 'repaid';
+    c.actualRepayDate = day;
+    saveFactoringCases(cases);
+  }
 }
 
 function deleteEntry(mode, id) {
@@ -4951,6 +5058,8 @@ function updateAccountSelects() {
     if ([...unpaidAccEl.options].some(o => o.value === v)) unpaidAccEl.value = v;
   }
 
+  updateRepayOptions('personal'); updateRepayOptions('business');
+
   // ローン借入時の入金先口座（同じくプレーンな口座IDを使用）
   const loanDepositEl = document.getElementById('loan-deposit-account');
   if (loanDepositEl) {
@@ -5952,6 +6061,7 @@ function renderDueCard() {
     else if (u.loanId) { const loan = (b.loans || []).find(l => l.id === u.loanId); if (loan) date = dayToDate(loan.day); }
     const carry = u.dueMonth < thisMonth;
     items.push({ icon: u.cardId ? '💳' : u.loanId ? '📋' : '⚠', name: u.name, badge: u.linkName || u.cat, amount: u.amount, date,
+      accountId: u.accountId || null, accountName: u.accountName || '',
       carryLabel: moved ? '延期分' : carry ? `${parseInt(u.dueMonth.slice(5, 7))}月分の持ち越し` : '',
       skip: `setUnpaidPostpone('${u.kind}','${u.mode || ''}','${u.bucketKey || ''}',${u.id},true)` });
   });
@@ -5961,7 +6071,8 @@ function renderDueCard() {
     if (unpaid.some(u => u.cardId === card.id && u.month <= thisMonth)) return;
     const cur = ccStatus(card, unpaid).months[0];
     if (cur.source !== 'statement' || cur.paid || !(cur.amount > 0)) return;
-    items.push({ icon: '💳', name: `${card.name} 引き落とし`, badge: cur.added ? `確定＋追加 ${fmt(cur.added)}` : 'カード会社の確定額', amount: cur.amount, date: cur.payDate });
+    const cardAcc = (b.accounts || []).find(a => a.id === card.accountId);
+    items.push({ icon: '💳', name: `${card.name} 引き落とし`, badge: cur.added ? `確定＋追加 ${fmt(cur.added)}` : 'カード会社の確定額', amount: cur.amount, date: cur.payDate, accountId: cardAcc ? cardAcc.id : null, accountName: cardAcc ? cardAcc.name : '' });
   });
 
   // ローンの毎月返済
@@ -6004,7 +6115,7 @@ function renderDueCard() {
     <div class="entry" style="${it.paid || it.skipped ? 'opacity:0.5;' : alert ? 'border-color:var(--red);background:rgba(244,63,94,0.1);' : ''}">
       ${it.paidKey && !it.skipped ? `<input type="checkbox" ${it.paid ? 'checked' : ''} onchange="toggleDuePaid('${it.paidKey}', this.checked)" title="支払い済みにする" style="width:16px;height:16px;cursor:pointer;flex:none">` : ''}
       <span style="font-size:11px;font-family:var(--mono);white-space:nowrap;color:${dl.color}">${dl.text}</span>
-      <span class="entry-name" style="${it.paid || it.skipped ? 'text-decoration:line-through' : ''}">${it.icon} ${esc(it.name)}${it.badge ? `<span class="acc-badge">${esc(it.badge)}</span>` : ''}${it.carryLabel ? `<span class="acc-badge" style="border-color:var(--red);color:var(--red)">${it.carryLabel}</span>` : ''}${it.paid ? '<span class="entry-status status-done">支払い済み</span>' : ''}${it.skipped ? '<span class="entry-status status-pending">今月スキップ</span>' : ''}</span>
+      <span class="entry-name" style="${it.paid || it.skipped ? 'text-decoration:line-through' : ''}">${it.icon} ${esc(it.name)}${it.badge ? `<span class="acc-badge">${esc(it.badge)}</span>` : ''}${it.accountName ? `<span class="acc-badge">🏦${esc(it.accountName)}</span>` : ''}${it.carryLabel ? `<span class="acc-badge" style="border-color:var(--red);color:var(--red)">${it.carryLabel}</span>` : ''}${it.paid ? '<span class="entry-status status-done">支払い済み</span>' : ''}${it.skipped ? '<span class="entry-status status-pending">今月スキップ</span>' : ''}</span>
       <span class="entry-amount exp" style="${it.paid || it.skipped ? 'text-decoration:line-through' : ''}">-${fmt(it.amount)}</span>
       ${it.skipped ? `<button class="del-btn" onclick="setDueSkip('${it.skipKey}', false)" title="今月に戻す">↩</button>`
         : !it.paid && it.skip ? `<button class="del-btn" onclick="${it.skip}" title="今月は払えない：来月にずらす">⏭</button>`
@@ -6017,6 +6128,16 @@ function renderDueCard() {
   const totalAcc = (b.accounts || []).reduce((s, a) => s + a.balance, 0);
   const shortage = total - totalAcc;
   const labelStyle = 'font-size:10px;color:var(--text-hint);font-family:var(--mono);letter-spacing:.8px;margin-bottom:4px';
+  // 口座ごとの支払い後の残高（支払い元の口座が決まっているものだけ）
+  const payItems = items.filter(it => !it.paid && !it.skipped);
+  const byAcc = {};
+  payItems.forEach(it => { if (it.accountId) byAcc[it.accountId] = (byAcc[it.accountId] || 0) + it.amount; });
+  const noAcc = payItems.filter(it => !it.accountId).reduce((sm, it) => sm + it.amount, 0);
+  const accRows = (b.accounts || []).filter(a => byAcc[a.id]).map(a => {
+    const after = a.balance - byAcc[a.id];
+    return `<div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;padding:3px 0"><span>🏦 ${esc(a.name)}　<span style="color:var(--text-hint)">${fmt(a.balance)} − ${fmt(byAcc[a.id])}</span></span><span style="font-family:var(--mono);color:${after < 0 ? 'var(--red)' : 'var(--text)'}">${after < 0 ? '⚠ ' : ''}${fmt(after)}</span></div>`;
+  }).join('');
+  const accSummaryHtml = accRows ? `<div style="margin-top:12px"><div style="${labelStyle}">口座ごとの支払い後の残高</div>${accRows}${noAcc > 0 ? `<div style="font-size:11px;color:var(--text-hint);margin-top:2px">口座が決まっていない分 ${fmt(noAcc)}（未払いの✏で支払い元の口座を指定できます）</div>` : ''}</div>` : '';
   el.innerHTML = `
     <div class="entry-list">${listHtml}</div>
     ${deferred.length ? `<div style="font-size:11px;color:var(--text-hint);margin-top:8px">⏭ 来月以降にずらした未払い ${deferred.length}件（${fmt(deferred.reduce((s, u) => s + u.amount, 0))}）は「⚠ 未払い」で確認できます</div>` : ''}
@@ -6036,6 +6157,7 @@ function renderDueCard() {
       <div style="font-family:var(--display);font-size:18px;margin-top:6px;text-shadow: none">${fmt(shortage)}</div>
     </div>` : `
     <div style="margin-top:12px;padding:10px 12px;background:var(--green-bg);border:1px solid var(--green);font-size:12px;color:var(--green)">✅ 今の残高で足ります（支払い後 ${fmt(-shortage)}）</div>`}
+    ${accSummaryHtml}
   `;
 }
 
