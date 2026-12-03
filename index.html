@@ -6336,7 +6336,21 @@ function resetData() {
   alert('データをすべて削除しました' + (cloud ? '\n※クラウド同期をオンにしている場合は、他の端末にも反映されることがあります' : ''));
 }
 
+// 返済が終わった（残高0円）ローンは一覧から自動で消す
+function pruneRepaidLoans() {
+  try {
+    const b = loadBalance();
+    if (!b.loans || !b.loans.some(l => !(Number(l.balance) > 0) && l.balance !== undefined && l.balance !== null && l.balance !== '')) return;
+    const done = b.loans.filter(l => l.balance !== undefined && l.balance !== null && l.balance !== '' && !(Number(l.balance) > 0));
+    b.loans = b.loans.filter(l => !done.includes(l));
+    saveBalance(b);
+    const t = document.getElementById('undo-toast-text');
+    if (t) { t.textContent = `🎉 完済したローンを一覧から消しました：${done.map(l => l.name).join('、')}`; document.getElementById('undo-toast').classList.add('show'); undoAction = null; clearTimeout(undoTimer); undoTimer = setTimeout(() => document.getElementById('undo-toast').classList.remove('show'), 5000); }
+  } catch (e) {}
+}
+
 function renderAll() {
+  pruneRepaidLoans();
   refreshReminder();
   renderMetrics('personal');
   renderEntries('personal');
