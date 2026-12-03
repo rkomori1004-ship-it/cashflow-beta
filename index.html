@@ -1218,15 +1218,22 @@ input[type=checkbox] { accent-color: #34d399; }
         <button class="add-toggle" style="color:var(--red);border-color:var(--red)" onclick="toggleAddPanel('cc-add-panel')">＋ 追加</button>
       </div>
       <div class="add-panel" id="cc-add-panel">
-      <div style="font-size:11px;color:var(--text-hint);margin-bottom:10px">支出記録で「支払い方法」にこのカードを選んだ分から、締め日と引き落とし月をもとに今月の引き落とし額（見込み）と利用可能残高を計算します。明細で確定した金額は「未払い一覧」にこのカードを選んで登録すると、そちらが優先されます</div>
+      <div style="font-size:11px;color:var(--text-hint);margin-bottom:10px">カード名と引き落とし日だけで登録できます。毎月の「引き落とし額」は、明細の金額を入れるのがいちばん簡単です（カード払いの記録からの見込み計算も使えます）</div>
         <div class="form-grid" style="grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;align-items:end;margin-bottom:12px">
           <div class="field"><label>カード名</label><input id="cc-name" placeholder="楽天カード、三井住友など"></div>
-          <div class="field"><label>利用限度額（円・任意）</label><input id="cc-limit" type="number" placeholder="300000"></div>
-          <div class="field"><label>締め日（月末は31）</label><input id="cc-close" type="number" min="1" max="31" placeholder="31"></div>
           <div class="field"><label>引き落とし日</label><input id="cc-day" type="number" min="1" max="31" placeholder="27"></div>
-          <div class="field"><label>引き落とし月</label><select id="cc-lag"><option value="1">締めの翌月</option><option value="2">締めの翌々月</option></select></div>
-          <div class="field"><label>分割・リボ残債（円）</label><input id="cc-debt" type="number" placeholder="0"></div>
-          <div class="field"><label>毎月の分割・リボ支払い額</label><input id="cc-inst" type="number" placeholder="0"></div>
+          <div class="field"><label>次回の引き落とし額（円・任意）</label><input id="cc-stmt" type="number" placeholder="明細の請求額"></div>
+          <div class="field"><label>引き落とし口座</label><select id="cc-acc"><option value="">あとで決める</option></select></div>
+          <details style="grid-column:1/-1">
+            <summary style="font-size:12px;color:var(--text-muted);cursor:pointer;padding:4px 0">詳細設定（締め日・引き落とし月・利用限度額・分割／リボ）</summary>
+            <div class="form-grid" style="grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;align-items:end;margin-top:8px">
+              <div class="field"><label>利用限度額（円・任意）</label><input id="cc-limit" type="number" placeholder="300000"></div>
+              <div class="field"><label>締め日（月末は31）</label><input id="cc-close" type="number" min="1" max="31" placeholder="31"></div>
+              <div class="field"><label>引き落とし月</label><select id="cc-lag"><option value="1">締めの翌月</option><option value="2">締めの翌々月</option></select></div>
+              <div class="field"><label>分割・リボ残債（円）</label><input id="cc-debt" type="number" placeholder="0"></div>
+              <div class="field"><label>毎月の分割・リボ支払い額</label><input id="cc-inst" type="number" placeholder="0"></div>
+            </div>
+          </details>
           <button class="add-btn red" onclick="addCreditCard()" title="追加" style="width:100%">＋ 追加</button>
         </div>
       </div>
@@ -5103,6 +5110,8 @@ async function runPurchaseCheck() {
 // ---- 残高・負債 ----
 function updateAccountSelects() {
   const b = loadBalance();
+  { const ccAcc = document.getElementById('cc-acc');
+    if (ccAcc) { const cur = ccAcc.value; ccAcc.innerHTML = '<option value="">あとで決める</option>' + (b.accounts || []).map(a => `<option value="${a.id}">🏦 ${a.name}</option>`).join(''); ccAcc.value = cur; } }
   const accOpts = b.accounts.length
     ? b.accounts.map(a => `<option value="acc-${a.id}">🏦 ${a.name}（${fmt(a.balance)}）</option>`).join('')
     : '';
@@ -5251,8 +5260,21 @@ function addCreditCard() {
     payLag: document.getElementById('cc-lag').value === '2' ? 2 : 1,
     limit: limit > 0 ? limit : null,
     installment: parseFloat(document.getElementById('cc-inst').value) > 0 ? parseFloat(document.getElementById('cc-inst').value) : null });
+  const card = b.cards[b.cards.length - 1];
+  const accId = parseInt(document.getElementById('cc-acc').value);
+  if (accId && (b.accounts || []).some(a => a.id === accId)) card.accountId = accId;
+  // 今月の引き落とし額（明細の金額）が入っていれば、確定額として登録する
+  const stmtAmt = parseFloat(document.getElementById('cc-stmt').value);
+  if (stmtAmt >= 0) {
+    const today = getTodayKey(), now = new Date();
+    for (let k = 0; k < 3; k++) {
+      const cyc = ccCycle(card, now.getFullYear(), now.getMonth() + k);
+      if (cyc.payDate >= today) { card.statements = { [cyc.month]: { amount: stmtAmt, asOf: today } }; break; }
+    }
+  }
   saveBalance(b);
-  ['cc-name','cc-debt','cc-day','cc-close','cc-limit','cc-inst'].forEach(id => document.getElementById(id).value = '');
+  ['cc-name','cc-debt','cc-day','cc-close','cc-limit','cc-inst','cc-stmt'].forEach(id => document.getElementById(id).value = '');
+  document.getElementById('cc-acc').value = '';
   renderBalance();
   updateAccountSelects();
 }
@@ -5384,6 +5406,8 @@ function ccStatus(card, unpaidItems) {
 
 // ---- カードの引き落としを「引落済み」にする ----
 // 引き落とし口座から金額を引き、分割・リボ残債をその月の分割・リボの分だけ減らす
+const _ccMoreOpen = new Set();
+function ccMoreToggle(id, open) { if (open) _ccMoreOpen.add(id); else _ccMoreOpen.delete(id); }
 function openCardPay(cardId, k) {
   const b = loadBalance();
   const c = (b.cards || []).find(x => x.id === cardId);
@@ -5909,7 +5933,7 @@ function renderBalance() {
         : x.source === 'unpaid' ? '確定（未払い一覧）' : `見込み（一括 ${fmt(x.lump)}${x.inst ? ` ＋ 分割・リボ ${fmt(x.inst)}` : ''}）`)
         + (x.overdue ? '<br><b style="color:var(--gold)">⚠ 引落日を過ぎました。済にしてください</b>' : '');
     return `
-    <div class="entry cc-entry" id="cc-item-${c.id}" data-sort-id="${c.id}" style="flex-direction:column;align-items:stretch;gap:8px;${urgent && !st.paid ? 'border-color:rgba(252,211,77,0.45)' : ''}">
+    <div class="entry cc-entry" id="cc-item-${c.id}" data-sort-id="${c.id}" style="flex-direction:column;align-items:stretch;gap:6px;${urgent && !st.paid ? 'border-color:rgba(252,211,77,0.45)' : ''}">
       <div style="display:flex;align-items:center;gap:8px">
         <span class="drag-handle" title="ドラッグして並べ替え">⠿</span>
         <span class="entry-name" style="flex:1;font-size:14px;font-weight:600">💳 ${c.name}</span>
@@ -5918,7 +5942,7 @@ function renderBalance() {
         <button class="del-btn" onclick="deleteCreditCard(${c.id})">×</button>
       </div>
       <div class="cc-sched">
-        ${st.months.map((x, k) => `
+        ${st.months.map((x, k) => `${k === 1 ? `<details class="cc-more" ${_ccMoreOpen.has(c.id) ? 'open' : ''} ontoggle="ccMoreToggle(${c.id}, this.open)"><summary style="cursor:pointer;font-size:11px;color:var(--text-muted);padding:4px 2px">翌月以降の予定（${fmt(st.months[1].amount)} ・ ${fmt(st.months[2].amount)}）</summary><div style="display:flex;flex-direction:column;gap:4px;margin-top:4px">` : ''}
         <div class="cc-row${k === 0 ? ' now' : ''}${x.paid ? ' paid' : ''}">
           <span class="cc-when">${mLabels[k]}<b>${ccMdw(x.payDate)}</b>${x.payDate !== x.nominal ? `<i title="${ccMd(x.nominal)}が休日のため">${ccMd(x.nominal)}→翌営業日</i>` : ''}</span>
           <span class="cc-src">${srcLabel(x)}</span>
@@ -5927,19 +5951,19 @@ function renderBalance() {
             ${x.paid ? `<button class="del-btn" onclick="unmarkCardMonthPaid(${c.id}, '${x.month}')" style="font-size:10px;padding:0 4px">取り消す</button>`
               : `<button class="add-toggle" onclick="openCardPay(${c.id}, ${k})" style="font-size:10px;padding:2px 8px${x.overdue ? ';color:var(--gold);border-color:var(--gold)' : ''}">✓ 引落済み</button>`}
           </span>
-        </div>`).join('')}
+        </div>${k === 2 ? '</div></details>' : ''}`).join('')}
       </div>
       <div id="cc-pay-${c.id}"></div>
-      <button class="add-toggle" onclick="editCardStatements(${c.id})" style="align-self:flex-start;font-size:11px;padding:3px 10px">📝 カード会社の確定額を入力</button>
+      <button class="add-toggle" onclick="editCardStatements(${c.id})" style="align-self:flex-start;font-size:11px;padding:3px 10px">📝 明細の金額を入力</button>
       <div id="cc-stmt-${c.id}"></div>
-      <div>
+      ${st.limit ? `<div>
         <div class="cc-k">利用可能残高</div>
-        ${st.limit ? `<div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap"><span class="cc-v" style="color:${st.available < 0 ? 'var(--red)' : 'var(--text)'}">${fmt(st.available)}</span>
+        <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap"><span class="cc-v" style="color:${st.available < 0 ? 'var(--red)' : 'var(--text)'}">${fmt(st.available)}</span>
         <span class="cc-s">限度額 ${fmt(st.limit)} ／ 利用中 ${fmt(st.outstanding)}${st.usedPct >= 90 ? ' ⚠ 残りわずか' : ''}</span></div>
-        <div class="cc-bar" style="margin-top:4px"><span style="width:${st.usedPct}%;background:${barColor}"></span></div>` : `<div class="cc-s" style="margin-top:2px">✏ で利用限度額を登録すると表示されます</div>`}
-      </div>
+        <div class="cc-bar" style="margin-top:4px"><span style="width:${st.usedPct}%;background:${barColor}"></span></div>
+      </div>` : ''}
       <div class="cc-s" style="display:flex;gap:12px;flex-wrap:wrap">
-        <span>今月の利用 ${fmt(cardUsage)}</span>
+        ${cardUsage > 0 ? `<span>今月の利用 ${fmt(cardUsage)}</span>` : ''}
         ${cardUnpaid > 0 ? `<span style="color:var(--gold)">未払い合計 ${fmt(cardUnpaid)}</span>` : ''}
         ${c.debt ? `<span>分割・リボ残債 ${fmt(c.debt)}${c.installment ? `（毎月 ${fmt(c.installment)}）` : ''}</span>` : ''}
       </div>
