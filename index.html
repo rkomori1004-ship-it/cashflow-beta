@@ -476,6 +476,10 @@ select option { background: rgba(255,255,255,0.04); }
 .progress-bar.over { background: var(--red); box-shadow: 0 0 6px rgba(244,63,94,0.5); }
 
 /* Entry list */
+/* 並べ替えのつまみ（口座・カード・ローン） */
+.drag-handle { cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; color: var(--text-hint); padding: 2px 6px 2px 0; font-size: 18px; line-height: 1; flex: none; }
+.drag-handle:active { cursor: grabbing; }
+.sort-dragging { position: relative; z-index: 5; box-shadow: 0 8px 24px rgba(0,0,0,0.45); border-color: var(--gold) !important; }
 .list-sub { font-size: 12px; color: var(--text-muted); margin: 10px 0 6px; }
 .entry-list { display: flex; flex-direction: column; gap: 3px; max-height: 280px; overflow-y: auto; }
 .entry-list:empty::after {
@@ -1180,7 +1184,7 @@ input[type=checkbox] { accent-color: #34d399; }
           <button class="add-btn green" onclick="addAccount()" title="追加">+</button>
         </div>
       </div>
-      <div class="entry-list" id="account-list"></div>
+      <div class="entry-list" id="account-list" data-sort-kind="accounts"></div>
       <div id="account-total" style="text-align:right;margin-top:10px;font-family:var(--mono);font-size:13px;color:var(--text-muted)"></div>
       <details class="inner-details">
         <summary>🔄 ふりかえ（口座間・ATM引き出しなど）</summary>
@@ -1219,7 +1223,7 @@ input[type=checkbox] { accent-color: #34d399; }
           <button class="add-btn red" onclick="addCreditCard()" title="追加" style="width:100%">＋ 追加</button>
         </div>
       </div>
-      <div class="entry-list" id="creditcard-list" style="max-height:none"></div>
+      <div class="entry-list" id="creditcard-list" data-sort-kind="cards" style="max-height:none"></div>
       <div id="cc-month-total" style="text-align:right;margin-top:8px;font-size:12px;color:var(--text-muted)"></div>
       <div style="display:flex;align-items:center;gap:10px;margin-top:10px;flex-wrap:wrap">
         <button class="csv-btn" onclick="enableCardNotifications()" style="border-color:var(--gold);color:var(--gold)">🔔 引き落とし日の通知を有効にする</button>
@@ -1249,7 +1253,7 @@ input[type=checkbox] { accent-color: #34d399; }
         <button class="add-btn red" onclick="addLoan()" title="追加">+</button>
       </div>
       </div>
-      <div class="entry-list" id="loan-list" style="max-height:none"></div>
+      <div class="entry-list" id="loan-list" data-sort-kind="loans" style="max-height:none"></div>
       <details class="inner-details">
         <summary>🎯 借金完済シミュレーター</summary>
         <div id="payoff-sim"></div>
@@ -5595,6 +5599,63 @@ function renderLoanRepaySummary() {
       </div>`; }).join('')}`;
 }
 
+// ---- 口座・カード・ローンをドラッグで並べ替え（つまみ ⠿ を押したまま上下に動かす） ----
+function reorderBalanceList(kind, orderIds) {
+  const b = loadBalance();
+  const arr = b[kind] || [];
+  const pos = id => { const i = orderIds.indexOf(String(id)); return i === -1 ? 1e9 : i; };
+  b[kind] = arr.map((x, i) => ({ x, i })).sort((a, c) => pos(a.x.id) - pos(c.x.id) || a.i - c.i).map(o => o.x);
+  saveBalance(b);
+  renderBalance();
+}
+document.addEventListener('pointerdown', ev => {
+  const h = ev.target.closest && ev.target.closest('.drag-handle');
+  if (!h) return;
+  const row = h.closest('[data-sort-id]');
+  const list = row && row.parentElement;
+  if (!list || !list.dataset.sortKind) return;
+  ev.preventDefault();
+  const rows = [...list.children].filter(c => c.dataset && c.dataset.sortId != null);
+  const from = rows.indexOf(row);
+  const rects = rows.map(r => r.getBoundingClientRect());
+  const startY = ev.clientY;
+  const gap = rects.length > 1 ? (rects[1].top - rects[0].top) : rects[0].height;
+  let to = from;
+  rows.forEach(r => { r.style.animation = 'none'; r.style.transition = 'transform .12s'; });
+  row.style.transition = 'none';
+  row.classList.add('sort-dragging');
+  try { h.setPointerCapture(ev.pointerId); } catch (e) {}
+  const move = e => {
+    const dy = e.clientY - startY;
+    row.style.transform = `translateY(${dy}px)`;
+    const centerY = rects[from].top + rects[from].height / 2 + dy;
+    to = from;
+    rows.forEach((r, i) => { if (i < from && centerY < rects[i].top + rects[i].height / 2) { to = Math.min(to, i); } if (i > from && centerY > rects[i].top + rects[i].height / 2) { to = Math.max(to, i); } });
+    rows.forEach((r, i) => {
+      if (i === from) return;
+      const shift = (from < to && i > from && i <= to) ? -rects[from].height - (gap - rects[from].height)
+                  : (to < from && i >= to && i < from) ? rects[from].height + (gap - rects[from].height) : 0;
+      r.style.transform = shift ? `translateY(${shift}px)` : '';
+    });
+  };
+  const end = () => {
+    h.removeEventListener('pointermove', move);
+    h.removeEventListener('pointerup', end);
+    h.removeEventListener('pointercancel', end);
+    if (to !== from) {
+      const ids = rows.map(r => r.dataset.sortId);
+      ids.splice(to, 0, ids.splice(from, 1)[0]);
+      reorderBalanceList(list.dataset.sortKind, ids);
+    } else {
+      rows.forEach(r => { r.style.transform = ''; r.style.transition = ''; r.style.animation = ''; });
+      row.classList.remove('sort-dragging');
+    }
+  };
+  h.addEventListener('pointermove', move);
+  h.addEventListener('pointerup', end);
+  h.addEventListener('pointercancel', end);
+});
+
 function renderBalance() {
   const b = loadBalance();
   const today = new Date();
@@ -5604,7 +5665,8 @@ function renderBalance() {
   const accEl = document.getElementById('account-list');
   const totalAcc = b.accounts.reduce((s, a) => s + a.balance, 0);
   accEl.innerHTML = b.accounts.length ? b.accounts.map(a => `
-    <div class="entry" id="acc-item-${a.id}">
+    <div class="entry" id="acc-item-${a.id}" data-sort-id="${a.id}">
+      <span class="drag-handle" title="ドラッグして並べ替え">⠿</span>
       <span class="entry-name">${a.name}</span>
       <span class="entry-amount inc" style="font-size:15px;font-weight:600">${fmt(a.balance)}</span>
       <button class="del-btn" onclick="editAccount(${a.id})" title="残高を調整" style="background:var(--win);border-color:var(--gold);color:var(--gold)">✏</button>
@@ -5651,8 +5713,9 @@ function renderBalance() {
         : x.source === 'unpaid' ? '確定（未払い一覧）' : `見込み（一括 ${fmt(x.lump)}${x.inst ? ` ＋ 分割・リボ ${fmt(x.inst)}` : ''}）`)
         + (x.overdue ? '<br><b style="color:var(--gold)">⚠ 引落日を過ぎました。済にしてください</b>' : '');
     return `
-    <div class="entry cc-entry" id="cc-item-${c.id}" style="flex-direction:column;align-items:stretch;gap:8px;${urgent && !st.paid ? 'border-color:rgba(252,211,77,0.45)' : ''}">
+    <div class="entry cc-entry" id="cc-item-${c.id}" data-sort-id="${c.id}" style="flex-direction:column;align-items:stretch;gap:8px;${urgent && !st.paid ? 'border-color:rgba(252,211,77,0.45)' : ''}">
       <div style="display:flex;align-items:center;gap:8px">
+        <span class="drag-handle" title="ドラッグして並べ替え">⠿</span>
         <span class="entry-name" style="flex:1;font-size:14px;font-weight:600">💳 ${c.name}</span>
         <span class="acc-badge" style="border-color:${urgent?'var(--gold)':'var(--border)'};color:${urgent?'var(--gold)':'var(--text-muted)'}">${c.closingDay && c.closingDay < 31 ? c.closingDay + '日締め' : '月末締め'}・${c.payLag === 2 ? '翌々月' : '翌月'}${c.day}日${urgent?` ⚠ あと${daysUntil}日`:''}</span>
         <button class="del-btn" onclick="editCreditCard(${c.id})" title="カード情報を編集" style="background:var(--win);border-color:var(--gold);color:var(--gold)">✏</button>
@@ -5696,7 +5759,8 @@ function renderBalance() {
     const endDate = new Date(today.getFullYear(), today.getMonth() + monthsLeft, 1);
     const endStr = `${endDate.getFullYear()}年${endDate.getMonth()+1}月完済見込`;
     return `
-    <div class="entry" id="loan-item-${l.id}" style="flex-wrap:wrap">
+    <div class="entry" id="loan-item-${l.id}" data-sort-id="${l.id}" style="flex-wrap:wrap">
+      <span class="drag-handle" title="ドラッグして並べ替え">⠿</span>
       <div style="flex:1;min-width:0">
         <div class="entry-name" style="white-space:nowrap">${l.name}</div>
         <div style="font-size:11px;color:var(--text-hint)">${l.day}日返済 · ${endStr}</div>
