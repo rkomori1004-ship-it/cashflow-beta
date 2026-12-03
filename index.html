@@ -3227,9 +3227,16 @@ function renderTemplates(mode) {
 // ---- ︙ コンテキストメニュー ----
 let ctxState = { mode: null, id: null };
 
-function openCtxMenu(e, mode, id) {
+// 記録が入っている「月の箱」。ふだんは表示中の月。毎日の＋／−の内訳から開いたときは、その記録が入っている月
+function ctxBucket(mode) {
+  const k = ctxState.key;
+  if (k && /^\d{4}-\d{2}$/.test(k)) return { year: parseInt(k.slice(0, 4)), month: parseInt(k.slice(5)) };
+  return state[mode];
+}
+
+function openCtxMenu(e, mode, id, key) {
   e.stopPropagation();
-  ctxState = { mode, id };
+  ctxState = { mode, id, key };
   const menu = document.getElementById('ctx-menu');
   menu.classList.add('open');
   const x = Math.min(e.clientX, window.innerWidth - 160);
@@ -3247,7 +3254,7 @@ document.addEventListener('keydown', e => { if(e.key==='Escape'){ closeCtxMenu()
 
 function getCtxEntry() {
   const { mode, id } = ctxState;
-  const { month, year } = state[mode];
+  const { month, year } = ctxBucket(mode);
   return getEntries(mode, year, month).find(e => e.id === id);
 }
 
@@ -3276,7 +3283,7 @@ function ctxDelete() {
   const { mode, id } = ctxState;
   const entry = getCtxEntry();
   if (!entry) { closeCtxMenu(); return; }
-  const { month, year } = state[mode];
+  const { month, year } = ctxBucket(mode);
 
   // 口座と連動していて、かつ実際に残高へ反映済みの場合のみ、残高を戻す
   let balanceReversed = false;
@@ -3318,7 +3325,7 @@ function ctxCopy() {
   const entry = getCtxEntry();
   if (!entry) return;
   const { mode } = ctxState;
-  const { month, year } = state[mode];
+  const { month, year } = ctxBucket(mode);
   const copy = { ...entry, id: Date.now(), name: entry.name + '（コピー）' };
   // コピー時は口座引き落としリンクは外す（残高の二重減算防止）。クレカ紐付けはそのまま維持
   delete copy.accountId; delete copy.accountName;
@@ -3408,7 +3415,7 @@ function closeModal() {
 
 function saveEdit() {
   const { mode, id } = ctxState;
-  const { month, year } = state[mode];
+  const { month, year } = ctxBucket(mode);
   const entries = getEntries(mode, year, month);
   const idx = entries.findIndex(e => e.id === id);
   if (idx === -1) { closeModal(); return; }
@@ -6708,11 +6715,17 @@ function getDailyPL(year, month) {
   const perDay = spreadIncome / days;
   const exp = {}; let undated = 0;
   let loanRepaid = 0;
-  all.filter(e => e.type === 'expense').forEach(e => {
-    if (isLoanRepay(e)) { loanRepaid += e.amount; return; } // 借金の返済は別枠
-    if (e.date && e.date.slice(0, 7) === ym) { const d = parseInt(e.date.slice(8, 10)); exp[d] = (exp[d] || 0) + e.amount; }
-    else undated += e.amount;
-  });
+  const dayItems = {}; // その日の記録（どの月の箱に入っていても、日付が合うものを全部）
+  const curKey = mkey(year, month);
+  ['personal', 'business'].forEach(mode => Object.entries(state[mode].entries || {}).forEach(([k, arr]) => (arr || []).forEach(e => {
+    if (e.type !== 'expense') return;
+    const inThisBucket = k === curKey;
+    if (isLoanRepay(e)) { if (inThisBucket) loanRepaid += e.amount; return; } // 借金の返済は別枠
+    if (e.date && e.date.slice(0, 7) === ym) {
+      const d = parseInt(e.date.slice(8, 10)); exp[d] = (exp[d] || 0) + e.amount;
+      (dayItems[d] = dayItems[d] || []).push({ e, mode, key: k });
+    } else if (inThisBucket && !e.date) undated += e.amount;
+  })));
   // 入金予定（入金予定日、なければ発生日）。記録した月に関係なく、この月に入るものを全部集める
   const incomeDays = {};
   ['personal', 'business'].forEach(mode => Object.values(state[mode].entries || {}).forEach(arr => (arr || []).forEach(e => {
@@ -6722,12 +6735,19 @@ function getDailyPL(year, month) {
     const d = parseInt(when.slice(8, 10));
     (incomeDays[d] = incomeDays[d] || []).push({ name: e.name, amount: e.amount, status: e.status || '入金済', mode });
   })));
+  ['personal', 'business'].forEach(mode => Object.entries(state[mode].entries || {}).forEach(([k, arr]) => (arr || []).forEach(e => {
+    if (e.type !== 'income') return;
+    const when = e.dueDate || e.date;
+    if (!when || when.slice(0, 7) !== ym) return;
+    const d = parseInt(when.slice(8, 10));
+    (dayItems[d] = dayItems[d] || []).push({ e, mode, key: k });
+  })));
   const todayKey = getTodayKey();
   const list = [];
   for (let d = 1; d <= days; d++) {
     const key = `${ym}-${String(d).padStart(2, '0')}`;
     const spent = exp[d] || 0;
-    list.push({ d, key, dow: new Date(year, month, d).getDay(), spent, gain: lump[d] || 0, net: Math.round(perDay + (lump[d] || 0) - spent), future: key > todayKey, incomes: incomeDays[d] || [] });
+    list.push({ d, key, dow: new Date(year, month, d).getDay(), spent, gain: lump[d] || 0, net: Math.round(perDay + (lump[d] || 0) - spent), future: key > todayKey, incomes: incomeDays[d] || [], items: dayItems[d] || [] });
   }
   return { days, income, spreadIncome, lumpIncome, perDay, list, undated, loanRepaid };
 }
@@ -6802,10 +6822,13 @@ function showDailyPLDetail(btn, mode, d) {
   btn.classList.add('sel');
   const el = document.getElementById(`pl-detail-${mode}`);
   const stColor = { '未請求': 'var(--gold)', '請求済': 'var(--mp)', '入金済': 'var(--green)' };
-  const incHtml = x.incomes.map(i => `<div>💰 ${String(i.name).replace(/</g, '&lt;')} <b style="font-family:var(--mono)">${fmt(i.amount)}</b> <span style="font-size:10px;padding:0 6px;border:1px solid ${stColor[i.status] || 'var(--border)'};color:${stColor[i.status] || 'var(--text-muted)'};border-radius:99px">${i.status}</span></div>`).join('');
   el.innerHTML = `<b>${month + 1}月${d}日（${['日', '月', '火', '水', '木', '金', '土'][x.dow]}）</b>　` +
     (x.future ? '<span style="color:var(--text-hint)">これからの日</span>' : `収入の日割り ${fmt(pl.perDay)}${x.gain ? ` ＋ 売上・収入 ${fmt(x.gain)}` : ''} − 支出 ${fmt(x.spent)} ＝ <b style="color:${x.net >= 0 ? '#67e8f9' : '#fda4af'}">${x.net >= 0 ? '+' : '−'}${fmt(Math.abs(x.net))}</b>`) +
-    (incHtml ? `<div style="margin-top:4px">${incHtml}</div>` : '');
+    (() => {
+      const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+      if (!x.items.length) return '<div style="margin-top:6px;color:var(--text-hint)">この日の記録はありません</div>';
+      return '<div style="margin-top:6px">' + x.items.map(it => `<div class="entry" style="margin:3px 0"><span class="entry-cat ${it.e.type === 'income' ? 'cat-inc' : 'cat-exp'}">${it.mode === 'business' ? '💼' : '🏠'} ${esc(it.e.cat)}</span><span class="entry-name">${esc(it.e.name)}${it.e.status ? `<span class="entry-status ${it.e.status==='入金済'?'status-done':it.e.status==='請求済'?'status-billed':'status-pending'}">${esc(it.e.status)}</span>` : ''}</span><span class="entry-amount ${it.e.type === 'income' ? 'inc' : 'exp'}">${it.e.type === 'income' ? '+' : '-'}${fmt(it.e.amount)}</span><button class="del-btn" onclick="openCtxMenu(event,'${it.mode}',${it.e.id},'${it.key}')" title="修正・削除">︙</button></div>`).join('') + '</div>';
+    })();
 }
 
 // 収支タブ下部の「記録／売掛金／分析」切り替え
