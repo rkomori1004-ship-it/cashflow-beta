@@ -5933,7 +5933,7 @@ function renderBalance() {
         : x.source === 'unpaid' ? '確定（未払い一覧）' : `見込み（一括 ${fmt(x.lump)}${x.inst ? ` ＋ 分割・リボ ${fmt(x.inst)}` : ''}）`)
         + (x.overdue ? '<br><b style="color:var(--gold)">⚠ 引落日を過ぎました。済にしてください</b>' : '');
     return `
-    <div class="entry cc-entry" id="cc-item-${c.id}" data-sort-id="${c.id}" style="flex-direction:column;align-items:stretch;gap:8px;${urgent && !st.paid ? 'border-color:rgba(252,211,77,0.45)' : ''}">
+    <div class="entry cc-entry" id="cc-item-${c.id}" data-sort-id="${c.id}" style="flex-direction:column;align-items:stretch;gap:6px;${urgent && !st.paid ? 'border-color:rgba(252,211,77,0.45)' : ''}">
       <div style="display:flex;align-items:center;gap:8px">
         <span class="drag-handle" title="ドラッグして並べ替え">⠿</span>
         <span class="entry-name" style="flex:1;font-size:14px;font-weight:600">💳 ${c.name}</span>
@@ -5954,16 +5954,16 @@ function renderBalance() {
         </div>${k === 2 ? '</div></details>' : ''}`).join('')}
       </div>
       <div id="cc-pay-${c.id}"></div>
-      <button class="add-toggle" onclick="editCardStatements(${c.id})" style="align-self:flex-start;font-size:11px;padding:3px 10px">📝 引き落とし額（明細の金額）を入力</button>
+      <button class="add-toggle" onclick="editCardStatements(${c.id})" style="align-self:flex-start;font-size:11px;padding:3px 10px">📝 明細の金額を入力</button>
       <div id="cc-stmt-${c.id}"></div>
-      <div>
+      ${st.limit ? `<div>
         <div class="cc-k">利用可能残高</div>
-        ${st.limit ? `<div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap"><span class="cc-v" style="color:${st.available < 0 ? 'var(--red)' : 'var(--text)'}">${fmt(st.available)}</span>
+        <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap"><span class="cc-v" style="color:${st.available < 0 ? 'var(--red)' : 'var(--text)'}">${fmt(st.available)}</span>
         <span class="cc-s">限度額 ${fmt(st.limit)} ／ 利用中 ${fmt(st.outstanding)}${st.usedPct >= 90 ? ' ⚠ 残りわずか' : ''}</span></div>
-        <div class="cc-bar" style="margin-top:4px"><span style="width:${st.usedPct}%;background:${barColor}"></span></div>` : `<div class="cc-s" style="margin-top:2px">✏ で利用限度額を登録すると表示されます</div>`}
-      </div>
+        <div class="cc-bar" style="margin-top:4px"><span style="width:${st.usedPct}%;background:${barColor}"></span></div>
+      </div>` : ''}
       <div class="cc-s" style="display:flex;gap:12px;flex-wrap:wrap">
-        <span>今月の利用 ${fmt(cardUsage)}</span>
+        ${cardUsage > 0 ? `<span>今月の利用 ${fmt(cardUsage)}</span>` : ''}
         ${cardUnpaid > 0 ? `<span style="color:var(--gold)">未払い合計 ${fmt(cardUnpaid)}</span>` : ''}
         ${c.debt ? `<span>分割・リボ残債 ${fmt(c.debt)}${c.installment ? `（毎月 ${fmt(c.installment)}）` : ''}</span>` : ''}
       </div>
