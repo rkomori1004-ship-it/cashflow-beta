@@ -1157,7 +1157,7 @@ input[type=checkbox] { accent-color: #34d399; }
           <div class="field"><label>金額（円）</label><input id="unpaid-amount" type="number" placeholder="50000"></div>
           <div class="field"><label>種類</label>
             <select id="unpaid-cat" onchange="updateUnpaidLinkSelect()">
-              <option>クレジットカード</option><option>ローン・借金</option><option>公共料金</option><option>税金</option><option>社会保険料</option><option>その他</option>
+              <option>クレジットカード</option><option>ローン・借金</option><option>公共料金</option><option>税金</option><option>社会保険料</option><option>民間保険料</option><option>その他</option>
             </select>
           </div>
           <div class="field" id="unpaid-link-wrap" style="display:none"><label id="unpaid-link-label">カード</label>
@@ -1894,7 +1894,8 @@ function migrateTaxCategories() {
     if (changed) saveState();
     const list = loadUnpaid();
     let uc = false;
-    list.forEach(u => { if (u && u.cat === 'その他' && TAX_NAME_RE.test(u.name || '')) { u.cat = /国民健康保険|国保|年金|社会保険|健康保険/.test(u.name) ? '社会保険料' : '税金'; uc = true; } });
+    list.forEach(u => { if (u && u.cat === 'その他' && !TAX_NAME_RE.test(u.name || '') && /生命保険|医療保険|火災保険|自動車保険|学資保険|がん保険|地震保険|損害保険|保険料/.test(u.name || '')) { u.cat = '民間保険料'; uc = true; }
+      else if (u && u.cat === 'その他' && TAX_NAME_RE.test(u.name || '')) { u.cat = /国民健康保険|国保|年金|社会保険|健康保険/.test(u.name) ? '社会保険料' : '税金'; uc = true; } });
     if (uc) saveUnpaid(list);
   } catch (e) {}
 }
@@ -2218,14 +2219,14 @@ function markUnpaidDone(id) {
   }
 
   // 家計に支出記録として追加する（今日の日付で）
-  const catIcon = { 'クレジットカード':'💳', 'ローン・借金':'📋', '公共料金':'💡', '税金':'🏛️', '社会保険料':'🛡️', 'その他':'📝' };
+  const catIcon = { 'クレジットカード':'💳', 'ローン・借金':'📋', '公共料金':'💡', '税金':'🏛️', '社会保険料':'🛡️', '民間保険料':'☂️', 'その他':'📝' };
   const newEntry = {
     id: Date.now() + 1,
     date: getTodayKey(),
     name: item.linkName ? `${item.name}（${item.linkName}）` : item.name,
     amount: item.amount,
     type: 'expense',
-    cat: item.loanId ? 'ローン・借金' : ((item.cat === '税金' || item.cat === '社会保険料') ? '税金・保険料・住民税' : 'その他'),
+    cat: item.loanId ? 'ローン・借金' : ((item.cat === '税金' || item.cat === '社会保険料') ? '税金・保険料・住民税' : item.cat === '民間保険料' ? '医療・保険' : 'その他'),
     paid: true
   };
   if (loanApplied) { newEntry.loanId = item.loanId; newEntry.loanRepay = true; }
@@ -2397,7 +2398,7 @@ function renderUnpaidList() {
   const totalEl = document.getElementById('unpaid-total');
   if (!listEl) return;
 
-  const catIcon = { 'クレジットカード':'💳', 'ローン・借金':'📋', '公共料金':'💡', '税金':'🏛️', '社会保険料':'🛡️', 'その他':'📝', '家計の支出':'🏠', '仕事の経費':'💼' };
+  const catIcon = { 'クレジットカード':'💳', 'ローン・借金':'📋', '公共料金':'💡', '税金':'🏛️', '社会保険料':'🛡️', '民間保険料':'☂️', 'その他':'📝', '家計の支出':'🏠', '仕事の経費':'💼' };
   const thisMonthU = getTodayKey().slice(0, 7);
 
   listEl.innerHTML = list.length ? list.map(u => `
