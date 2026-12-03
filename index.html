@@ -897,7 +897,7 @@ input[type=checkbox] { accent-color: #34d399; }
         <div class="field"><label>金額（円）</label><input id="p-exp-amount" type="number" placeholder="80000" oninput="updateAllocHint()" onkeydown="if(event.key==='Enter')addEntry('personal','expense')"></div>
         <div class="field"><label>カテゴリ</label>
           <select id="p-exp-cat" onchange="updateAllocHint();updateRepayOptions('personal')">
-            <option>家賃・住宅費</option><option>食費</option><option>日用品</option><option>光熱費</option><option>交通費</option><option>通信費</option><option>娯楽・外食</option><option>美容・理髪</option><option>医療・保険</option><option>教育</option><option>衣類</option><option>ローン・借金</option><option>その他</option>
+            <option>家賃・住宅費</option><option>食費</option><option>日用品</option><option>光熱費</option><option>交通費</option><option>通信費</option><option>娯楽・外食</option><option>美容・理髪</option><option>医療・保険</option><option>税金・保険料・住民税</option><option>教育</option><option>衣類</option><option>ローン・借金</option><option>その他</option>
           </select>
         </div>
         <div class="field" id="p-exp-repay-wrap" style="display:none;grid-column:1/-1"><label>どの返済ですか？（登録してあるものから選ぶ）</label>
@@ -988,7 +988,7 @@ input[type=checkbox] { accent-color: #34d399; }
         <div class="field"><label>金額（円）</label><input id="b-exp-amount" type="number" placeholder="10000" onkeydown="if(event.key==='Enter')addEntry('business','expense')"></div>
         <div class="field"><label>カテゴリ</label>
           <select id="b-exp-cat" onchange="updateRepayOptions('business')">
-            <option>家賃・地代</option><option>水道光熱費</option><option>通信費</option><option>ソフトウェア・SaaS</option><option>交通費</option><option>機材・備品</option><option>外注費</option><option>交際費</option><option>会議費</option><option>書籍・学習</option><option>健康投資</option><option>広告宣伝</option><option>ローン・借金</option><option>その他経費</option>
+            <option>家賃・地代</option><option>水道光熱費</option><option>通信費</option><option>ソフトウェア・SaaS</option><option>交通費</option><option>機材・備品</option><option>外注費</option><option>交際費</option><option>会議費</option><option>書籍・学習</option><option>健康投資</option><option>広告宣伝</option><option>税金・保険料（租税公課）</option><option>ローン・借金</option><option>その他経費</option>
           </select>
         </div>
         <div class="field" id="b-exp-repay-wrap" style="display:none;grid-column:1/-1"><label>どの返済ですか？（登録してあるものから選ぶ）</label>
@@ -1637,7 +1637,11 @@ input[type=checkbox] { accent-color: #34d399; }
     <div class="modal-field"><label>日付</label><input id="edit-date" type="date"></div>
     <div class="modal-field"><label>内容</label><input id="edit-name" type="text"></div>
     <div class="modal-field"><label>金額（円）</label><input id="edit-amount" type="number"></div>
-    <div class="modal-field"><label>カテゴリ</label><input id="edit-cat" type="text"></div>
+    <div class="modal-field" id="edit-mode-wrap"><label>区分（家計／仕事）</label>
+      <select id="edit-mode" onchange="onEditModeChange()"><option value="personal">🏠 家計</option><option value="business">💼 仕事（経費・売上）</option></select>
+      <div id="edit-mode-hint" style="font-size:11px;color:var(--text-muted);margin-top:4px"></div>
+    </div>
+    <div class="modal-field"><label>カテゴリ</label><select id="edit-cat"></select></div>
     <div class="modal-field" id="edit-status-wrap" style="display:none"><label>ステータス</label>
       <select id="edit-status"><option value="未請求">未請求</option><option value="請求済">請求済</option><option value="入金済">入金済</option></select>
     </div>
@@ -1874,6 +1878,25 @@ function loadState() {
 
 function saveState() {
   try { localStorage.setItem('cf-manager-v1', JSON.stringify(state)); } catch(e) {}
+}
+
+// 税金・保険料・住民税などの支払いを、専用カテゴリへ移す（何度実行しても同じ結果）
+const TAX_NAME_RE = /消費税|住民税|所得税|事業税|国民健康保険|国保|国民年金|厚生年金|社会保険|健康保険|固定資産税|自動車税|納税|納付/;
+function migrateTaxCategories() {
+  try {
+    let changed = false;
+    [['personal', '税金・保険料・住民税', 'その他'], ['business', '税金・保険料（租税公課）', 'その他経費']].forEach(([mode, newCat, oldCat]) => {
+      const ents = (state[mode] && state[mode].entries) || {};
+      Object.keys(ents).forEach(k => (ents[k] || []).forEach(e => {
+        if (e && e.type === 'expense' && !isLoanRepay(e) && TAX_NAME_RE.test(e.name || '') && (e.cat === oldCat || !e.cat)) { e.cat = newCat; changed = true; }
+      }));
+    });
+    if (changed) saveState();
+    const list = loadUnpaid();
+    let uc = false;
+    list.forEach(u => { if (u && u.cat === 'その他' && TAX_NAME_RE.test(u.name || '')) { u.cat = '税金'; uc = true; } });
+    if (uc) saveUnpaid(list);
+  } catch (e) {}
 }
 
 function fmt(n) { return Math.round(n).toLocaleString('ja-JP') + '円'; }
@@ -3312,7 +3335,11 @@ function ctxEdit() {
   document.getElementById('edit-date').value = entry.date || '';
   document.getElementById('edit-name').value = entry.name;
   document.getElementById('edit-amount').value = entry.amount;
-  document.getElementById('edit-cat').value = entry.cat;
+  const moveOk = !isLoanRepay(entry);
+  document.getElementById('edit-mode-wrap').style.display = moveOk ? '' : 'none';
+  document.getElementById('edit-mode').value = ctxState.mode;
+  fillEditCats(ctxState.mode, entry.type, entry.cat);
+  updateEditModeHint(entry);
   const sw = document.getElementById('edit-status-wrap');
   if (entry.status !== undefined) {
     sw.style.display = 'block';
@@ -3342,6 +3369,37 @@ function ctxEdit() {
   }
   closeCtxMenu();
   document.getElementById('edit-modal').classList.add('open');
+}
+
+// 編集画面のカテゴリ候補は、入力フォームの選択肢をそのまま使う（二重管理しない）
+function fillEditCats(mode, type, current) {
+  const src = document.getElementById((mode === 'business' ? 'b' : 'p') + (type === 'income' ? '-inc-cat' : '-exp-cat'));
+  const sel = document.getElementById('edit-cat');
+  let names = src ? [...src.options].map(o => o.value) : [];
+  names = names.filter(n => n !== 'ローン・借金' || n === current);
+  if (current && !names.includes(current)) names.push(current); // 昔のカテゴリもそのまま選べるように残す
+  const esc = v => String(v).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+  sel.innerHTML = names.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+  if (current && names.includes(current)) sel.value = current;
+  else sel.value = names.includes(type === 'income' ? (mode === 'business' ? 'その他売上' : 'その他収入') : (mode === 'business' ? 'その他経費' : 'その他'))
+    ? (type === 'income' ? (mode === 'business' ? 'その他売上' : 'その他収入') : (mode === 'business' ? 'その他経費' : 'その他')) : names[0];
+}
+
+function onEditModeChange() {
+  const entry = getCtxEntry();
+  if (!entry) return;
+  const mode = document.getElementById('edit-mode').value;
+  fillEditCats(mode, entry.type, mode === ctxState.mode ? entry.cat : '');
+  updateEditModeHint(entry);
+}
+
+function updateEditModeHint(entry) {
+  const el = document.getElementById('edit-mode-hint');
+  const to = document.getElementById('edit-mode').value;
+  if (to === ctxState.mode) { el.textContent = ''; return; }
+  el.textContent = to === 'business'
+    ? (entry.type === 'income' ? '保存すると「仕事」の売上に移ります' : '保存すると「仕事」の経費に移ります（家計の支出からは外れます）')
+    : (entry.type === 'income' ? '保存すると「家計」の収入に移ります' : '保存すると「家計」の支出に移ります（仕事の経費からは外れます）');
 }
 
 function closeModal() {
@@ -3403,7 +3461,7 @@ function saveEdit() {
     date: document.getElementById('edit-date').value,
     name: document.getElementById('edit-name').value.trim(),
     amount: newAmount,
-    cat: document.getElementById('edit-cat').value.trim(),
+    cat: document.getElementById('edit-cat').value.trim() || entry.cat,
     ...(entry.status !== undefined ? { status: document.getElementById('edit-status').value } : {}),
     ...(entry.type === 'expense' ? { paid: newPaid } : {})
   };
@@ -3416,6 +3474,27 @@ function saveEdit() {
     entries[idx].balanceApplied = willBeApplied;
   }
   if (newCardId) { entries[idx].cardId = newCardId; entries[idx].cardName = cardName; }
+  // 家計⇄仕事の付け替え（同じ月に移す。口座の残高への影響はそのまま）
+  const toMode = isLoanRepay(entry) ? mode : document.getElementById('edit-mode').value;
+  if (toMode !== mode && (toMode === 'personal' || toMode === 'business')) {
+    const moved = entries.splice(idx, 1)[0];
+    if (toMode === 'personal') delete moved.status; // 売上の請求ステータスは仕事側だけのもの
+    setEntries(mode, year, month, entries);
+    const dest = state[toMode].entries[mkey(year, month)] || [];
+    dest.unshift(moved);
+    setEntries(toMode, year, month, dest);
+    closeModal();
+    renderAll();
+    showUndoToast(toMode === 'business' ? `「${moved.name}」を仕事に移しました` : `「${moved.name}」を家計に移しました`, () => {
+      const back = (state[toMode].entries[mkey(year, month)] || []).filter(e => e.id !== moved.id);
+      setEntries(toMode, year, month, back);
+      const src = state[mode].entries[mkey(year, month)] || [];
+      src.unshift(entry);
+      setEntries(mode, year, month, src);
+      renderAll();
+    });
+    return;
+  }
   setEntries(mode, year, month, entries);
   closeModal();
   renderAll();
@@ -3890,7 +3969,7 @@ const FREEE_ACCOUNT_MAP = {
   expense: {
     '家賃・地代': '地代家賃', '水道光熱費': '水道光熱費', '通信費': '通信費', 'ソフトウェア・SaaS': '消耗品費', '交通費': '旅費交通費',
     '機材・備品': '消耗品費', '外注費': '外注費', '交際費': '交際費', '会議費': '会議費',
-    '書籍・学習': '研修採用費', '健康投資': '福利厚生費', '広告宣伝': '広告宣伝費', 'その他経費': '雑費'
+    '書籍・学習': '研修採用費', '健康投資': '福利厚生費', '広告宣伝': '広告宣伝費', '税金・保険料（租税公課）': '租税公課', 'その他経費': '雑費'
   }
 };
 
@@ -6766,6 +6845,7 @@ setLedgerView('business', uiPrefGet('cf-ui-view-business', 'records'));
 setAnalysisView(uiPrefGet('cf-ui-aview', 'personal'));
 activateTab(uiPrefGet('cf-ui-ledger', 'personal'));
 
+migrateTaxCategories();
 autoApplyTemplates();
 renderAll();
 updateAccountSelects();
