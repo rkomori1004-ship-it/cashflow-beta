@@ -969,11 +969,11 @@ input[type=checkbox] { accent-color: #34d399; }
       <button class="add-toggle" onclick="openRewardCalc()" style="width:100%;margin-bottom:12px;padding:9px;color:#67e8f9;border-color:rgba(103,232,249,0.45)">🧮 時給 × 時間から報酬を計算する</button>
       <div class="form-grid biz-grid-acc">
         <div class="field"><label>発生日</label><input id="b-inc-date" type="date" onkeydown="if(event.key==='Enter')addEntry('business','income')"></div>
-        <div class="field"><label>クライアント / 案件名</label><input id="b-inc-name" list="b-inc-namelist" placeholder="案件名" onkeydown="if(event.key==='Enter')addEntry('business','income')"></div>
+        <div class="field"><label id="b-inc-name-label">クライアント / 案件名（空欄なら分類名）</label><input id="b-inc-name" list="b-inc-namelist" placeholder="案件名" onkeydown="if(event.key==='Enter')addEntry('business','income')"></div>
         <datalist id="b-inc-namelist"></datalist>
         <div class="field"><label>金額（円）</label><input id="b-inc-amount" type="number" placeholder="500000" onkeydown="if(event.key==='Enter')addEntry('business','income')"></div>
         <div class="field"><label>カテゴリ</label>
-          <select id="b-inc-cat">
+          <select id="b-inc-cat" onchange="updateBizIncLabel()">
             <option>セールス</option><option>人材</option><option>不動産</option><option>イベント</option><option>キッチンカー</option><option>開発・エンジニア</option><option>デザイン</option><option>ライティング</option><option>コンサル</option><option>撮影・動画</option><option>その他売上</option>
           </select>
         </div>
@@ -2563,8 +2563,9 @@ function addEntry(mode, type) {
   const nameEl = document.getElementById(`${p}-${t}-name`);
   const amountEl = document.getElementById(`${p}-${t}-amount`);
   const catEl = document.getElementById(`${p}-${t}-cat`);
-  const name = nameEl.value.trim();
+  let name = nameEl.value.trim();
   const amount = parseFloat(amountEl.value);
+  if (!name && isBiz && isInc && catEl.value) name = catEl.value; // 売上・収入は、内容が空欄なら分類名（イベントなど）を入れる
   if (!name || isNaN(amount) || amount <= 0) {
     nameEl.style.borderColor = (!name ? 'var(--red)' : '');
     amountEl.style.borderColor = (isNaN(amount)||amount<=0 ? 'var(--red)' : '');
@@ -2657,6 +2658,15 @@ function addEntry(mode, type) {
 }
 
 // ---- 支出入力で「ローン・借金」を選んだとき、登録してある返済先から選ぶ ----
+// 売上の分類に合わせて、「内容」欄の名前と案内を変える（イベントに「案件名」は合わない）
+function updateBizIncLabel() {
+  const cat = (document.getElementById('b-inc-cat') || {}).value || '';
+  const lab = document.getElementById('b-inc-name-label'), inp = document.getElementById('b-inc-name');
+  if (!lab || !inp) return;
+  if (cat === 'イベント') { lab.textContent = 'イベント名（空欄なら「イベント」）'; inp.placeholder = '例: 12月 合コン'; }
+  else { lab.textContent = 'クライアント / 案件名（空欄なら「' + cat + '」）'; inp.placeholder = '案件名'; }
+}
+
 function updateRepayOptions(mode) {
   const p = mode === 'business' ? 'b' : 'p';
   const catEl = document.getElementById(`${p}-exp-cat`);
@@ -5625,7 +5635,13 @@ function addLoan() {
   const day = parseInt(document.getElementById('loan-day').value);
   if (!name || isNaN(balance) || isNaN(monthly) || isNaN(day)) return;
   const b = loadBalance();
-  b.loans.push({ id: Date.now(), name, balance, monthly, day });
+  const norm = v => String(v).normalize('NFKC').replace(/\s+/g, '').toLowerCase();
+  const same = b.loans.find(l => norm(l.name) === norm(name));
+  let merged = false;
+  if (same && confirm(`「${same.name}」はすでに登録されています（残高 ${fmt(same.balance)}・月 ${fmt(same.monthly)}）。\n\n合算しますか？\nOK：残高に ${fmt(balance)}、月返済額に ${fmt(monthly)} を足します（返済日は ${same.day}日のまま）\nキャンセル：別のローンとして追加します`)) {
+    same.balance += balance; same.monthly += monthly; merged = true;
+  }
+  if (!merged) b.loans.push({ id: Date.now(), name, balance, monthly, day });
 
   // 入金先口座が指定されていれば、借りたお金をその口座残高に反映する
   const depositEl = document.getElementById('loan-deposit-account');
@@ -6953,6 +6969,7 @@ setAnalysisView(uiPrefGet('cf-ui-aview', 'personal'));
 activateTab(uiPrefGet('cf-ui-ledger', 'personal'));
 
 migrateTaxCategories();
+updateBizIncLabel();
 autoApplyTemplates();
 renderAll();
 updateAccountSelects();
