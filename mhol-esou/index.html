@@ -5,6 +5,13 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>絵装厳選チェッカー</title>
 <meta name="claude:search" content="スマホゲームの絵装（装備カード）をスクリーンショットのOCRか手入力で読み取り、効果の数値を1〜4点で採点して残す・育成・つなぎ・錬金候補を判定するツール。筆入れの帯判定、5枚の組み方とセット効果チェック、点数早見表、判定履歴があります。下部タブで切り替えるモバイル向けの厳選電卓です。">
+<meta name="theme-color" content="#0f2b30">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="絵装厳選">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Dela+Gothic+One&family=Zen+Kaku+Gothic+New:wght@400;700&display=swap" rel="stylesheet">
@@ -535,6 +542,7 @@ function route(){
 }
 addEventListener('hashchange',route);
 route();all();renderHist();
+if('serviceWorker' in navigator&&/^https?:$/.test(location.protocol)){addEventListener('load',()=>{navigator.serviceWorker.register('./sw.js',{scope:'./'}).catch(()=>{})})}
 }
 </script>
 </body>
