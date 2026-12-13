@@ -311,7 +311,7 @@ function fillForm(d){
 }
 
 /* ===== OCR ===== */
-let worker=null;
+let worker=null,worker2=null;
 const st=(t)=>{$('#ocrst').textContent=t};
 const bar=(p)=>{$('#pbar').style.display=p==null?'none':'block';$('#pbar i').style.width=Math.round((p||0)*100)+'%'};
 const JP={'loading tesseract core':'OCRエンジンを読み込み中','initializing tesseract':'OCRを準備中','loading language traineddata':'日本語データを読み込み中（初回のみ少し時間がかかります）','initializing api':'OCRを準備中','recognizing text':'文字を読み取り中'};
@@ -319,56 +319,90 @@ function loadTess(){
  if(window.Tesseract)return Promise.resolve();
  return new Promise((res,rej)=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';s.onload=res;s.onerror=()=>rej(new Error('lib'));document.head.appendChild(s)});
 }
-async function prep(file){
- const url=URL.createObjectURL(file);const img=new Image();
- await new Promise((res,rej)=>{img.onload=res;img.onerror=rej;img.src=url});
+function loadImg(file){
+ const url=URL.createObjectURL(file),img=new Image();
  $('#prev').src=url;$('#prev').style.display='block';
- const k=Math.max(1,Math.min(2.5,1600/img.width)),cv=document.createElement('canvas');
- cv.width=Math.round(img.width*k);cv.height=Math.round(img.height*k);
- const cx=cv.getContext('2d');cx.drawImage(img,0,0,cv.width,cv.height);
+ return new Promise((res,rej)=>{img.onload=()=>res(img);img.onerror=rej;img.src=url});
+}
+/* 画像の一部を切り出し→拡大→グレースケール（暗い背景は反転）→必要なら二値化 */
+function crop(img,[x0,y0,x1,y1],th,maxK){
+ const W=img.naturalWidth,H=img.naturalHeight,sx=x0*W,sy=y0*H,sw=(x1-x0)*W,sh=(y1-y0)*H;
+ const k=Math.max(1,Math.min(maxK||3,1400/sw)),cv=document.createElement('canvas');
+ cv.width=Math.round(sw*k);cv.height=Math.round(sh*k);
+ const cx=cv.getContext('2d');cx.drawImage(img,sx,sy,sw,sh,0,0,cv.width,cv.height);
  const id=cx.getImageData(0,0,cv.width,cv.height),a=id.data;let sum=0;
- for(let i=0;i<a.length;i+=4){const y=.299*a[i]+.587*a[i+1]+.114*a[i+2];a[i]=a[i+1]=a[i+2]=y;sum+=y}
- if(sum/(a.length/4)<128)for(let i=0;i<a.length;i+=4){a[i]=a[i+1]=a[i+2]=255-a[i]}
+ for(let i=0;i<a.length;i+=4){const y=.299*a[i]+.587*a[i+1]+.114*a[i+2];a[i]=y;sum+=y}
+ const inv=sum/(a.length/4)<128;
+ for(let i=0;i<a.length;i+=4){let y=a[i];if(inv)y=255-y;if(th)y=y<th?0:255;a[i]=a[i+1]=a[i+2]=y}
  cx.putImageData(id,0,0);return cv;
 }
-function parse(text){
- const z=text.replace(/[０-９．％＋：]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0));
- const lines=z.split(/\n/).map(l=>l.replace(/[ \t　]/g,'')).filter(Boolean);
+/* セット名は1字でも当てる（帯の文字が読みにくいため） */
+const SETKEY=[['灼炎',/灼|炎/],['水御',/御/],['氷霜',/霜/],['湧雷',/湧/],['破竜',/破|竜/],['武技',/技/],['共鳴',/鳴/],['猛力',/猛/],['導き',/導/],['恩恵',/恩|恵/],['守護',/護/],['鋼龍の嵐威',/嵐|威|クシャル/]];
+const half=t=>t.replace(/[０-９．％＋：]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0));
+function parse(text,setText){
+ const lines=half(text).split(/\n/).map(l=>l.replace(/[ \t　]/g,'')).filter(Boolean);
  const flat=lines.join('\n'),o={};
- let m=flat.match(/コスト:?([134])/);if(m)o.cost=+m[1];
+ let m=flat.match(/コス[^\d\n]{0,3}([134])(?![\d\/])/);if(m)o.cost=+m[1];
  if(/レジェンド/.test(flat))o.rar='レジェンド';else if(/エピック/.test(flat))o.rar='エピック';else if(/レア(?!リティ)/.test(flat))o.rar='レア';
- m=flat.match(/(?:Lv|LV|lv|Ｌｖ|レベル)\.?:?(\d{1,2})/);if(m&&+m[1]>=1&&+m[1]<=10)o.lv=+m[1];
+ m=flat.match(/(?:LV|Lv|lv|L|レベル)\.?:?(\d{1,2})/);if(m&&+m[1]>=1&&+m[1]<=10)o.lv=+m[1];
  for(const s of SETS)if(flat.includes(s.n)){o.set=s.n;break}
- if(!o.set&&/嵐威|クシャル/.test(flat))o.set='鋼龍の嵐威';
- const fx=[];
+ if(!o.set){const st=half(setText||'').replace(/\s/g,'')+'\n'+lines.filter(l=>/絵装の/.test(l)).join('\n');
+  const after=(st.match(/絵装の(.{1,4})/)||[])[1]||st;
+  for(const [n,re] of SETKEY)if(re.test(after)){o.set=n;break}}
+ const fx=[],fude=[];
  for(const l of lines){
-  if(/セット|属性会心|主要/.test(l))continue;
-  const re=/(会心率|(?<![火水雷氷龍])属性ダメ[ー一-]?ジ?|奥義チャ[ー一-]?ジ効率|奥義チャ[ー一-]?ジ|チャ[ー一-]?ジ効率)[^\d]{0,4}(\d{1,2}[.,]\d{1,2})/g;
-  let x;while((x=re.exec(l))&&fx.length<2){const s=x[1].startsWith('会心')?'会心率':x[1].includes('属性')?'属性ダメージ':'奥義チャージ効率';fx.push({s,v:parseFloat(x[2].replace(',','.'))})}
+  if(/未発動/.test(l)||/属性会心/.test(l)){/* 筆入れ側で処理 */}
+  else if(!/セット|主要/.test(l)){
+   const re=/(会心率|(?<![火水雷氷龍])属性ダメ[ー一-]?ジ?|奥義チャ[ー一-]?ジ効率|奥義チャ[ー一-]?ジ|チャ[ー一-]?ジ効率)[^\d]{0,4}(\d{1,2}[.,]\d{1,2})/g;
+   let x;while((x=re.exec(l))&&fx.length<2){const s=x[1].startsWith('会心')?'会心率':x[1].includes('属性')?'属性ダメージ':'奥義チャージ効率';fx.push({s,v:parseFloat(x[2].replace(',','.'))})}
+  }
+  if(fude.length<5){let f;
+   if(f=l.match(/属性会心ダメ.{0,3}?[+*＋]?(\d{1,2}[.,]\d{1,2})/))fude.push({t:'属性会心ダメージ',v:f[1]});
+   else if(f=l.match(/([火水雷氷龍])属性攻撃力[+*＋]?(\d{1,3})/))fude.push({t:f[1]+'属性攻撃力',v:f[2]});
+   else if(f=l.match(/物理攻撃力[+*＋]?(\d{1,3})/))fude.push({t:'物理攻撃力',v:f[1]});
+   else if(f=l.match(/防御力[+*＋]?(\d{1,2})/))fude.push({t:'防御力',v:f[1]});
+   else if(f=l.match(/(?<![性心])ダメ[ー一-]?ジ[+*＋]?(\d{1,2}[.,]\d{1,2})/))fude.push({t:'ダメージ',v:f[1]});
+  }
  }
- o.fx=fx;
- const kw=/レジェンド|エピック|レア|コスト|セット|チャ|ダメ|会心|効果|レベル|絵装|筆入|強化|装備/;
- const nm=lines.find(l=>/^[ァ-ヶー・]{3,}$/.test(l)&&!kw.test(l))||lines.map(l=>(l.match(/[ァ-ヶー・]{3,}/)||[])[0]).find(w=>w&&!kw.test(w));
+ o.fx=fx;o.fude=fude.map(f=>({t:f.t,v:parseFloat(String(f.v).replace(',','.'))}));
+ const kw=/レジェンド|エピック|レア|コスト|セット|チャ|ダメ|会心|効果|レベル|筆入|強化|装備|メイン|フィルター/;
+ m=flat.match(/絵装[・･.]?([ァ-ヶー・]{2,})/);
+ const nm=m?m[1].replace(/^・|・$/g,''):(lines.find(l=>/^[ァ-ヶー・]{3,}$/.test(l)&&!kw.test(l)));
  if(nm)o.name=nm;
  return o;
 }
+window.__esou.parse=parse;
 $('#file').addEventListener('change',async e=>{
  const file=e.target.files[0];if(!file)return;
  try{
-  st('画像を準備中…');bar(0);const cv=await prep(file);
+  st('画像を準備中…');bar(0);const img=await loadImg(file);
+  const wide=img.naturalWidth>img.naturalHeight*1.5;
   st('OCRエンジンを読み込み中…');await loadTess();
   if(!worker)worker=await Tesseract.createWorker('jpn+eng',1,{logger:m=>{if(m.status){st((JP[m.status]||m.status)+'…');bar(m.progress)}}});
-  const {data}=await worker.recognize(cv);
-  $('#raw').textContent=data.text;$('#rawbox').hidden=false;
-  const o=parse(data.text),got=[];
+  let text,setText='';
+  if(wide){ /* 横長の装備画面：右の詳細パネルとカード下のセット名を別々に読む */
+   await worker.setParameters({tessedit_pageseg_mode:'3'});
+   text=(await worker.recognize(crop(img,[.70,.10,.93,.90],140))).data.text;
+   if(!worker2){worker2=await Tesseract.createWorker('jpn');await worker2.setParameters({tessedit_pageseg_mode:'7'})}
+   st('セット名を読み取り中…');
+   setText=(await worker2.recognize(crop(img,[.455,.63,.575,.665],0,6))).data.text;
+   const o0=parse(text,setText);
+   if(o0.fx.length<1){await worker.setParameters({tessedit_pageseg_mode:'3'});text+='\n'+(await worker.recognize(crop(img,[0,0,1,1]))).data.text}
+  }else{
+   await worker.setParameters({tessedit_pageseg_mode:'3'});
+   text=(await worker.recognize(crop(img,[0,0,1,1]))).data.text;
+  }
+  $('#raw').textContent=text+(setText?'\n--- セット名の帯 ---\n'+setText:'');$('#rawbox').hidden=false;
+  const o=parse(text,setText),got=[];
   if(o.name){$('#nm').value=o.name;got.push('絵装名')}
   if(o.cost){S.cost=o.cost;got.push('コスト')}
   if(o.rar){S.rar=o.rar;got.push('レアリティ')}
   if(o.lv){$('#lv').value=o.lv;if(o.lv===10)S.lvm='10';else if(o.lv===1)S.lvm='1';got.push('レベル')}
   if(o.set){$('#set').value=o.set;got.push('セット効果')}
   o.fx.forEach((f,i)=>{$('#s'+(i+1)).value=f.s;$('#v'+(i+1)).value=f.v;got.push('効果'+(i+1))});
+  if(o.fude.length){for(let i=1;i<=5;i++){const f=o.fude[i-1];$('#ft'+i).value=f?f.t:'';$('#fv'+i).value=f?f.v:''}renderFude();got.push(`筆入れ${o.fude.length}枠（筆入れタブ）`)}
   ['#sg-cost','#sg-rar','#sg-lvm'].forEach(i=>$(i).sync());renderJudge();bar(null);
-  st(got.length?`読み取れた項目：${got.join('・')}。違うところは手で直してください。`:'うまく読み取れませんでした。手で入力してください（絵装部分だけ切り抜くと読みやすくなります）。');
+  st(got.length?`読み取れた項目：${got.join('・')}。${o.rar?'':'レアリティと'}冒険者の属性は画面に文字がないので、上のボタンで確認してください。違うところは手で直せます。`:'うまく読み取れませんでした。手で入力してください（絵装部分だけ切り抜くと読みやすくなります）。');
  }catch(err){bar(null);st('この環境ではOCRが使えませんでした（通信が制限されているか、ライブラリを読み込めません）。手入力で判定できます。')}
  e.target.value='';
 });
