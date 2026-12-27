@@ -849,6 +849,12 @@ input[type=checkbox] { accent-color: #34d399; }
     <button class="reminder-close" onclick="dismissReminder()" title="今日は閉じる">×</button>
   </div>
 
+  <div id="backup-banner" style="display:none" class="reminder-banner" role="alert">
+    <span class="reminder-text" id="backup-banner-text"></span>
+    <button class="reminder-nospend-btn" onclick="switchTab('backup')">設定する</button>
+    <button class="reminder-close" onclick="dismissBackupBanner()" title="今日は閉じる">×</button>
+  </div>
+
   <div class="tabs">
     <button class="tab active" onclick="switchTab(uiPrefGet('cf-ui-ledger', 'personal'))">📒 収支</button>
     <button class="tab" onclick="switchTab('analysis')">📊 分析</button>
@@ -2505,6 +2511,31 @@ function dismissReminder() {
 }
 
 // 今日の日付の記録が入ったら、「今日の記録がまだです」を自動で消す
+// 自動バックアップ（クラウド同期）が未設定のときに知らせる。ブラウザのデータを消すと記録も消えるため
+function dismissBackupBanner() {
+  try { localStorage.setItem('cf-ui-backup-dismissed', new Date().toISOString().slice(0, 10)); } catch (e) {}
+  const el = document.getElementById('backup-banner'); if (el) el.style.display = 'none';
+}
+function refreshBackupBanner() {
+  const el = document.getElementById('backup-banner'); if (!el) return;
+  const synced = !!localStorage.getItem('cf-sync-docid');
+  let hasData = false;
+  try {
+    const b = JSON.parse(localStorage.getItem('cf-balance-v1') || 'null') || {};
+    hasData = (b.accounts || []).length > 0 || (b.cards || []).length > 0 || (b.loans || []).length > 0;
+    ['personal', 'business'].forEach(m => { Object.values((state[m] && state[m].entries) || {}).forEach(a => { if (a && a.length) hasData = true; }); });
+  } catch (e) {}
+  if (synced) { el.style.display = 'none'; return; }
+  const empty = !hasData;
+  if (!empty && localStorage.getItem('cf-ui-backup-dismissed') === new Date().toISOString().slice(0, 10)) { el.style.display = 'none'; return; }
+  document.getElementById('backup-banner-text').innerHTML = empty
+    ? '📂 <strong>データが空です。</strong> 以前クラウド同期を使っていたら、同じ合言葉で復元できます。バックアップのファイルがあれば読み込めます。'
+    : '☁️ <strong>自動バックアップが未設定です。</strong> 設定すると、更新のたびに自動で保存されます。ブラウザのデータを消すと、設定しないままでは記録が消えます。';
+  el.style.display = '';
+}
+// ブラウザの容量不足などでデータが自動的に消されにくくなるようお願いする（ユーザー操作による削除は防げない）
+try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
+
 function refreshReminder() {
   const el = document.getElementById('reminder-banner');
   if (el && el.style.display !== 'none' && hasEntryToday()) el.style.display = 'none';
@@ -6347,6 +6378,9 @@ function gatherAllLocalData() {
     factoring: JSON.parse(localStorage.getItem('cf-factoring-v1') || 'null'),
     duePaid: JSON.parse(localStorage.getItem('cf-due-paid-v1') || 'null'),
     rewardPresets: JSON.parse(localStorage.getItem('cf-reward-presets-v1') || 'null'),
+    factoringCompanies: JSON.parse(localStorage.getItem('cf-factoring-companies-v1') || 'null'),
+    factoringCases: JSON.parse(localStorage.getItem('cf-factoring-cases-v1') || 'null'),
+    savingsGoal: JSON.parse(localStorage.getItem('cf-savings-goal-v1') || 'null'),
     // 「毎回その場の現在時刻」ではなく、実際にローカルデータが最後に変更された時刻を使う
     updatedAt: parseInt(localStorage.getItem('cf-local-updated-at') || '0') || Date.now()
   };
@@ -6367,6 +6401,9 @@ function applyAllLocalData(data) {
   if (data.factoring) localStorage.setItem('cf-factoring-v1', JSON.stringify(data.factoring));
   if (data.duePaid) localStorage.setItem('cf-due-paid-v1', JSON.stringify(data.duePaid));
   if (data.rewardPresets) localStorage.setItem('cf-reward-presets-v1', JSON.stringify(data.rewardPresets));
+  if (data.factoringCompanies) localStorage.setItem('cf-factoring-companies-v1', JSON.stringify(data.factoringCompanies));
+  if (data.factoringCases) localStorage.setItem('cf-factoring-cases-v1', JSON.stringify(data.factoringCases));
+  if (data.savingsGoal) localStorage.setItem('cf-savings-goal-v1', JSON.stringify(data.savingsGoal));
   window.__isApplyingRemoteSync = false;
   // 反映した時点＝クラウドの更新時刻を、ローカルの基準時刻としてそのまま採用
   if (data.updatedAt) localStorage.setItem('cf-local-updated-at', String(data.updatedAt));
@@ -6444,6 +6481,7 @@ function pruneRepaidLoans() {
 function renderAll() {
   pruneRepaidLoans();
   refreshReminder();
+  refreshBackupBanner();
   renderMetrics('personal');
   renderEntries('personal');
   renderTemplates('personal');
@@ -7102,11 +7140,22 @@ if ('serviceWorker' in navigator) {
   }
 
   let syncTimer = null;
+  let syncPending = false;
   function scheduleSync() {
     if (!syncDocId) return;
     clearTimeout(syncTimer);
-    syncTimer = setTimeout(pushToCloud, 1500);
+    syncPending = true;
+    syncTimer = setTimeout(() => { syncPending = false; pushToCloud(); }, 1500);
   }
+  // アプリを閉じる／別のアプリに切り替える直前に、まだ送っていない変更を即座に保存する
+  function flushSync() {
+    if (!syncDocId || !syncPending) return;
+    clearTimeout(syncTimer);
+    syncPending = false;
+    pushToCloud();
+  }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushSync(); });
+  window.addEventListener('pagehide', flushSync);
 
   function disableSync() {
     if (unsubscribeSnapshot) { unsubscribeSnapshot(); unsubscribeSnapshot = null; }
@@ -7114,6 +7163,7 @@ if ('serviceWorker' in navigator) {
     localStorage.removeItem('cf-sync-last');
     syncDocId = null;
     updateSyncStatus();
+    if (window.refreshBackupBanner) window.refreshBackupBanner();
   }
 
   // localStorageへの書き込みを監視して自動的にクラウド同期をスケジュール
@@ -7159,6 +7209,7 @@ if ('serviceWorker' in navigator) {
     }
 
     localStorage.setItem('cf-sync-docid', syncDocId);
+    if (window.refreshBackupBanner) window.refreshBackupBanner();
     input.value = '';
 
     if (!cloudHasData) {
