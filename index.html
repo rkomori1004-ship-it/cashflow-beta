@@ -337,6 +337,16 @@ header {
 }
 .nav-btn:hover { background: var(--win-light); color: var(--gold); }
 
+.al-row { display: grid; grid-template-columns: minmax(0,1.3fr) 1fr 1fr 1fr; gap: 6px; align-items: center; width: 100%; padding: 9px 8px; font-size: 12px; text-align: right; font-family: var(--mono); color: var(--text); background: none; border: 1px solid transparent; border-bottom-color: var(--border); }
+.al-row > span { white-space: nowrap; }
+.al-row > span:first-child { text-align: left; font-family: var(--sans); white-space: normal; overflow-wrap: anywhere; }
+button.al-row { cursor: pointer; }
+button.al-row:hover { background: rgba(255,255,255,0.06); }
+button.al-row.active { border-color: var(--gold); border-radius: 10px; background: rgba(252,211,77,0.08); }
+.al-row .pos { color: var(--green); } .al-row .neg { color: var(--red); }
+.al-head { color: var(--text-hint); font-size: 10px; padding: 2px 8px; } #acc-ledger-detail .metrics { grid-template-columns: repeat(3, minmax(0,1fr)) !important; }
+@media (max-width: 480px) { .al-row { font-size: 11px; gap: 4px; padding: 9px 4px; } #acc-ledger-detail .entry { flex-wrap: wrap; } #acc-ledger-detail .entry-name { min-width: 45%; } #acc-ledger-detail .entry-amount { margin-left: auto; } #acc-ledger-detail .metric { padding: 10px 8px; } #acc-ledger-detail .metric-value { font-size: clamp(11px, 3.2vw, 15px); } }
+
 /* Metrics — HP/MP風 */
 .ledger-total { margin-bottom: 4px; }
 .lt-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--text-muted); margin-bottom: 6px; }
@@ -1136,6 +1146,7 @@ input[type=checkbox] { accent-color: #34d399; }
       <button class="sub-tab active" data-sub="month" onclick="setBalanceSub('month')">📆 今月</button>
       <button class="sub-tab" data-sub="unpaid" onclick="setBalanceSub('unpaid')">⚠ 未払い</button>
       <button class="sub-tab" data-sub="assets" onclick="setBalanceSub('assets')">🏦 口座・借金</button>
+      <button class="sub-tab" data-sub="detail" onclick="setBalanceSub('detail')">📒 口座別</button>
     </div>
 
     <!-- ===== 今月 ===== -->
@@ -1153,6 +1164,21 @@ input[type=checkbox] { accent-color: #34d399; }
     </div>
 
 
+    </div>
+
+    <!-- ===== 口座・カード別の収支 ===== -->
+    <div class="sub-section" data-sub="detail">
+    <div class="month-nav">
+      <button class="nav-btn" onclick="changeAccLedgerMonth(-1)" aria-label="前の月">‹</button>
+      <div class="month-label" id="acc-ledger-month"></div>
+      <button class="nav-btn" onclick="changeAccLedgerMonth(1)" aria-label="次の月">›</button>
+    </div>
+    <div class="card">
+      <div class="card-title">📒 口座・カード別の収支</div>
+      <div style="font-size:11px;color:var(--text-hint);margin-bottom:10px">家計と仕事の合計です。行を押すと、下に明細が出ます</div>
+      <div id="acc-ledger-summary"></div>
+    </div>
+    <div class="card" id="acc-ledger-detail"></div>
     </div>
 
     <!-- ===== 未払い ===== -->
@@ -5980,6 +6006,7 @@ function renderBalance() {
       <span class="drag-handle" title="ドラッグして並べ替え">⠿</span>
       <span class="entry-name">${a.name}</span>
       <span class="entry-amount inc" style="font-size:15px;font-weight:600">${fmt(a.balance)}</span>
+      <button class="del-btn" onclick="openAccLedger('acc-${a.id}')" title="この口座の明細を見る" aria-label="この口座の明細を見る">📒</button>
       <button class="del-btn" onclick="editAccount(${a.id})" title="残高を調整" style="background:var(--win);border-color:var(--gold);color:var(--gold)">✏</button>
       <button class="del-btn" onclick="deleteAccount(${a.id})">×</button>
     </div>`).join('') : '';
@@ -6029,6 +6056,7 @@ function renderBalance() {
         <span class="drag-handle" title="ドラッグして並べ替え">⠿</span>
         <span class="entry-name" style="flex:1;font-size:14px;font-weight:600">💳 ${c.name}</span>
         <span class="acc-badge" style="border-color:${urgent?'var(--gold)':'var(--border)'};color:${urgent?'var(--gold)':'var(--text-muted)'}">${c.closingDay && c.closingDay < 31 ? c.closingDay + '日締め' : '月末締め'}・${c.payLag === 2 ? '翌々月' : '翌月'}${c.day}日${urgent?` ⚠ あと${daysUntil}日`:''}</span>
+        <button class="del-btn" onclick="openAccLedger('card-${c.id}')" title="このカードの明細を見る" aria-label="このカードの明細を見る">📒</button>
         <button class="del-btn" onclick="editCreditCard(${c.id})" title="カード情報を編集" style="background:var(--win);border-color:var(--gold);color:var(--gold)">✏</button>
         <button class="del-btn" onclick="deleteCreditCard(${c.id})">×</button>
       </div>
@@ -6148,6 +6176,132 @@ function renderBalance() {
   renderFactoringComparison();
   renderDueCard();
   renderCardMonthly();
+  renderAccLedger();
+}
+
+// ---- 口座・カード別の収支と明細 ----
+// 収入・支出は「記録した収支」だけを数える。ふりかえ・カードの引き落とし・残高調整は、
+// 口座のお金は動くが収支ではない（引き落としを支出に入れるとカード利用と二重になる）ので、別に集計する
+const accLedger = { y: now.getFullYear(), m: now.getMonth(), key: null };
+const alEsc = v => String(v == null ? '' : v).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+
+function changeAccLedgerMonth(dir) {
+  const d = new Date(accLedger.y, accLedger.m + dir, 1);
+  accLedger.y = d.getFullYear(); accLedger.m = d.getMonth();
+  renderAccLedger();
+}
+function selectAccLedger(key) {
+  accLedger.key = key;
+  renderAccLedger();
+  const el = document.getElementById('acc-ledger-detail');
+  if (el) el.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'nearest' });
+}
+function openAccLedger(key) {
+  accLedger.key = key;
+  setBalanceSub('detail');
+  renderAccLedger();
+  const el = document.getElementById('acc-ledger-detail');
+  if (el) el.scrollIntoView({ block: 'nearest' });
+}
+
+// ym（YYYY-MM）の動きを、口座・カードごとにまとめる
+function collectAccLedger(b, ym) {
+  const groups = [
+    ...(b.accounts || []).map(a => ({ key: `acc-${a.id}`, icon: '🏦', name: a.name, kind: 'acc' })),
+    ...(b.cards || []).map(c => ({ key: `card-${c.id}`, icon: '💳', name: c.name, kind: 'card' })),
+    { key: 'none', icon: '❔', name: '指定なし', kind: 'none' }
+  ].map(g => ({ ...g, rows: [], inc: 0, exp: 0, pendInc: 0, pendExp: 0, moveIn: 0, moveOut: 0 }));
+  const byKey = {};
+  groups.forEach(g => { byKey[g.key] = g; });
+  const fcAcc = {};
+  (typeof loadFactoringCases === 'function' ? loadFactoringCases() : []).forEach(c => { if (c.accountId) fcAcc[c.id] = c.accountId; });
+
+  ['personal', 'business'].forEach(mode => Object.entries(state[mode].entries || {}).forEach(([bucket, arr]) => {
+    const [by, bm] = bucket.split('-').map(Number); // キーの月は0始まり
+    const bucketMonth = `${by}-${String(bm + 1).padStart(2, '0')}`;
+    (arr || []).forEach(e => {
+      if ((e.date ? e.date.slice(0, 7) : bucketMonth) !== ym || isAllocShare(e)) return;
+      const accId = e.accountId || (e.factoringCaseId != null ? fcAcc[e.factoringCaseId] : null);
+      const g = byKey[e.cardId ? `card-${e.cardId}` : accId ? `acc-${accId}` : 'none'] || byKey.none;
+      const isInc = e.type === 'income';
+      // カード払いは使った時点で数える。それ以外は、未払い・入金前のものを分けて数える
+      const pending = g.kind !== 'card' && (e.paid === false || (!!e.status && e.status !== '入金済') || (g.kind === 'acc' && e.balanceApplied === false));
+      g[pending ? (isInc ? 'pendInc' : 'pendExp') : (isInc ? 'inc' : 'exp')] += e.amount;
+      const lost = g.kind === 'none' ? (e.cardName || e.accountName) : ''; // 削除した口座・カードの記録
+      g.rows.push({ date: e.date || '', sign: isInc ? 1 : -1, amount: e.amount, tag: e.cat, name: e.name, pending, mode, bucket, id: e.id, lost });
+    });
+  }));
+
+  const move = (key, date, diff, tag, name) => {
+    const g = byKey[key];
+    if (!g || !diff || (date || '').slice(0, 7) !== ym) return;
+    g[diff > 0 ? 'moveIn' : 'moveOut'] += Math.abs(diff);
+    g.rows.push({ date, sign: diff > 0 ? 1 : -1, amount: Math.abs(diff), tag, name, move: true });
+  };
+  (b.transfers || []).forEach(t => {
+    move(`acc-${t.fromId}`, t.date, -t.amount, 'ふりかえ', `→ ${t.toName}`);
+    move(`acc-${t.toId}`, t.date, t.amount, 'ふりかえ', `← ${t.fromName}`);
+  });
+  (b.cards || []).forEach(c => Object.values(c.paidMonths || {}).forEach(pm => {
+    if (pm.viaUnpaid) return; // 未払い一覧から払った分は、支出の記録として上で数えている
+    const byName = pm.viaCsv ? (b.accounts || []).find(a => a.name === pm.accountName) : null;
+    const accId = pm.accountId != null ? pm.accountId : byName ? byName.id : null;
+    move(`acc-${accId}`, pm.at, -pm.amount, 'カード引き落とし', c.name);
+  }));
+  (b.adjustments || []).forEach(x => move(`acc-${x.accountId}`, x.date, x.diff, '残高調整', `${fmt(x.before)} → ${fmt(x.after)}`));
+
+  groups.forEach(g => {
+    g.rows = g.rows.map((r, i) => ({ r, i })).sort((a, z) => a.r.date === z.r.date ? a.i - z.i : !a.r.date ? 1 : !z.r.date ? -1 : a.r.date < z.r.date ? 1 : -1).map(x => x.r);
+  });
+  return groups.filter(g => g.kind !== 'none' || g.rows.length);
+}
+
+function renderAccLedger() {
+  const sumEl = document.getElementById('acc-ledger-summary');
+  const detEl = document.getElementById('acc-ledger-detail');
+  if (!sumEl || !detEl) return;
+  const b = loadBalance();
+  const ym = `${accLedger.y}-${String(accLedger.m + 1).padStart(2, '0')}`;
+  document.getElementById('acc-ledger-month').textContent = `${accLedger.y}年${MONTHS[accLedger.m]}`;
+  const groups = collectAccLedger(b, ym);
+  if (!groups.length) {
+    sumEl.innerHTML = '<div class="empty">「🏦 口座・借金」で口座やカードを登録すると、ここに出ます</div>';
+    detEl.style.display = 'none';
+    return;
+  }
+  detEl.style.display = '';
+  const sel = groups.find(g => g.key === accLedger.key) || groups[0];
+  const signed = n => `${n > 0 ? '+' : ''}${fmt(n)}`;
+  const cells = (inc, exp) => `<span class="${inc ? 'pos' : ''}">${inc ? fmt(inc) : '-'}</span><span class="${exp ? 'neg' : ''}">${exp ? fmt(exp) : '-'}</span><span class="${inc - exp < 0 ? 'neg' : inc - exp > 0 ? 'pos' : ''}">${signed(inc - exp)}</span>`;
+  const tInc = groups.reduce((s, g) => s + g.inc, 0), tExp = groups.reduce((s, g) => s + g.exp, 0);
+  sumEl.innerHTML = `
+    <div class="al-row al-head"><span>口座・カード</span><span>収入</span><span>支出</span><span>差引</span></div>
+    ${groups.map(g => `<button type="button" class="al-row${g === sel ? ' active' : ''}" aria-pressed="${g === sel}" onclick="selectAccLedger('${g.key}')"><span>${g.icon} ${alEsc(g.name)}</span>${cells(g.inc, g.exp)}</button>`).join('')}
+    <div class="al-row" style="font-weight:600;border-bottom-color:transparent"><span>合計</span>${cells(tInc, tExp)}</div>`;
+
+  const line = (label, v) => `<div style="display:flex;justify-content:space-between;gap:8px"><span>${label}</span><span style="font-family:var(--mono);white-space:nowrap">${v}</span></div>`;
+  const notes = [];
+  if (sel.moveIn || sel.moveOut) notes.push(line('ふりかえ・カード引き落とし・残高調整（収支に含めない）', [sel.moveIn ? `+${fmt(sel.moveIn)}` : '', sel.moveOut ? `-${fmt(sel.moveOut)}` : ''].filter(Boolean).join(' ／ ')));
+  if (sel.pendExp) notes.push(line('未払い（支出にまだ含めない）', `-${fmt(sel.pendExp)}`));
+  if (sel.pendInc) notes.push(line('入金前（収入にまだ含めない）', `+${fmt(sel.pendInc)}`));
+  if (sel.kind === 'card') notes.push('<div>利用した月で集計しています（引き落としは翌月以降）</div>');
+  if (sel.kind === 'none') notes.push('<div>口座・カードを選ばずに記録した分と、削除した口座・カードの分です。︙ の編集から選び直せます</div>');
+  detEl.innerHTML = `
+    <div class="card-title">${sel.icon} ${alEsc(sel.name)} の明細</div>
+    <div class="metrics">
+      <div class="metric"><div class="metric-label">収入</div><div class="metric-value pos">${fmt(sel.inc)}</div></div>
+      <div class="metric"><div class="metric-label">支出</div><div class="metric-value neg">${fmt(sel.exp)}</div></div>
+      <div class="metric"><div class="metric-label">差引</div><div class="metric-value ${sel.inc - sel.exp >= 0 ? 'pos' : 'neg'}">${signed(sel.inc - sel.exp)}</div></div>
+    </div>
+    ${notes.length ? `<div style="font-size:11px;color:var(--text-muted);display:flex;flex-direction:column;gap:4px;margin-bottom:12px">${notes.join('')}</div>` : ''}
+    <div class="entry-list" style="max-height:none">${sel.rows.length ? sel.rows.map(r => `
+      <div class="entry"${r.pending ? ' style="opacity:.7"' : ''}>
+        ${r.date ? `<span style="font-size:11px;color:var(--text-hint);font-family:var(--mono);white-space:nowrap">${alEsc(r.date.slice(5).replace('-', '/'))}</span>` : ''}
+        <span class="entry-cat ${r.move ? '' : r.sign > 0 ? 'cat-inc' : 'cat-exp'}"${r.move ? ' style="color:var(--mp);border-color:var(--mp)"' : ''}>${r.move ? '' : r.mode === 'business' ? '💼' : '🏠'}${alEsc(r.tag)}</span>
+        <span class="entry-name">${alEsc(r.name)}${r.pending ? `<span class="entry-status status-pending">${r.sign > 0 ? '入金前' : '未払い'}</span>` : ''}${r.lost ? ` <span class="acc-badge">${alEsc(r.lost)}（削除済み）</span>` : ''}</span>
+        <span class="entry-amount ${r.move ? '' : r.sign > 0 ? 'inc' : 'exp'}"${r.move ? ' style="color:var(--mp)"' : ''}>${r.sign > 0 ? '+' : '-'}${fmt(r.amount)}</span>
+        ${r.move ? '' : `<button class="del-btn" onclick="openCtxMenu(event,'${r.mode}',${r.id},'${r.bucket}')" title="メニュー" aria-label="メニュー">︙</button>`}
+      </div>`).join('') : '<div class="empty">この月の記録はありません</div>'}</div>`;
 }
 
 // ---- カード別 月ごとの利用額 ----
